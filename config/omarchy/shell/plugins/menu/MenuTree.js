@@ -29,20 +29,6 @@ function editConfig(path) {
   return "ghostty --class=" + EDITOR_APPID + " -e nvim " + path
 }
 
-// Store maintenance runs in a terminal: sudo asks for the password there, and
-// what nix prints at the end - paths freed, bytes reclaimed - is the point of
-// running it. The window stays up afterwards so that count can be read.
-function storeTerminal(command) {
-  return "ghostty --class=floating.nixbuild -e bash -lc '" + command
-    + '\nprintf "\\n[enter to close] "\nread -r _' + "'"
-}
-
-// Generations are what pin paths in the store, so the user's own profiles are
-// collected first and the root sweep then has something to free.
-function garbageCollect(spec) {
-  return storeTerminal("nix-collect-garbage " + spec + "; sudo nix-collect-garbage " + spec)
-}
-
 function tree() {
   return [
     {
@@ -127,47 +113,19 @@ function tree() {
           aliases: ["gc", "garbage", "optimise"],
           children: [
             {
+              // Same keep rules as the weekly nh-clean timer, previewed first.
+              id: "packages.cleanup.collect",
+              icon: "󰩹",
+              label: "Clean",
+              description: "Preview, then delete old generations and the paths they held",
+              action: "nix:clean"
+            },
+            {
               id: "packages.cleanup.optimize",
               icon: "󰌷",
               label: "Optimize",
-              description: "Hard-link identical files in the store",
-              action: storeTerminal("sudo nix store optimise")
-            },
-            {
-              id: "packages.cleanup.collect",
-              icon: "󰩹",
-              label: "Clean up",
-              description: "Delete old generations and the paths they held",
-              children: [
-                {
-                  id: "packages.cleanup.collect.7d",
-                  icon: "󰅐",
-                  label: "Keep last 7 days",
-                  description: "Delete generations older than 7 days",
-                  action: garbageCollect("--delete-older-than 7d")
-                },
-                {
-                  id: "packages.cleanup.collect.14d",
-                  icon: "󰅐",
-                  label: "Keep last 14 days",
-                  description: "Delete generations older than 14 days",
-                  action: garbageCollect("--delete-older-than 14d")
-                },
-                {
-                  id: "packages.cleanup.collect.30d",
-                  icon: "󰅐",
-                  label: "Keep last 30 days",
-                  description: "Delete generations older than 30 days",
-                  action: garbageCollect("--delete-older-than 30d")
-                },
-                {
-                  id: "packages.cleanup.collect.all",
-                  icon: "󰗨",
-                  label: "Everything old",
-                  description: "Delete every generation but the current one",
-                  action: garbageCollect("-d")
-                }
-              ]
+              description: "Preview, then hard-link identical files in the store",
+              action: "nix:optimize"
             }
           ]
         },
@@ -305,6 +263,12 @@ function tree() {
       label: "System",
       aliases: ["power-menu"],
       children: [
+        {
+          id: "system.lock",
+          icon: "󰌾",
+          label: "Lock",
+          action: 'bash "$HOME/nixos-dotfiles/config/omarchy/bin/system-action" lock'
+        },
         {
           id: "system.suspend",
           icon: "󰒲",

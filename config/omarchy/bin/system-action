@@ -4,8 +4,9 @@ set -euo pipefail
 case "${1:-}" in
   suspend|hibernate|reboot) command=(systemctl "$1") ;;
   shutdown) command=(systemctl poweroff) ;;
+  lock) command=(qs ipc call lock lock) ;;
   logout) command=(mmsg dispatch quit) ;;
-  *) printf 'Usage: system-action {suspend|hibernate|logout|reboot|shutdown}\n' >&2; exit 2 ;;
+  *) printf 'Usage: system-action {lock|suspend|hibernate|logout|reboot|shutdown}\n' >&2; exit 2 ;;
 esac
 
 if error=$("${command[@]}" 2>&1); then

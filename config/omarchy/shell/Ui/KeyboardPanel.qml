@@ -121,9 +121,11 @@ PanelWindow {
     var actual = (root.barPos === "top" || root.barPos === "bottom") ? root.barH : root.barW
     return Math.max(bar.barSize, actual) + root.gap
   }
+  // Empty once closed: the fading surface must not stay the pointer's target,
+  // or the window under it only gets sloppy focus after the unmap.
   mask: Region {
-    width: root.screenW
-    height: root.screenH
+    width: root.open ? root.screenW : 0
+    height: root.open ? root.screenH : 0
   }
 
   // Track every layout change between the bar's contentItem and the

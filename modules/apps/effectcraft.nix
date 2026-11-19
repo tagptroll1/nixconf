@@ -10,9 +10,9 @@
         home.packages = [
           (pkgs.callPackage ../../pkgs/craft-app.nix { } {
             pname = "effectcraft";
-            version = "0.6.0";
-            hash = "sha256-O3s4cFkqcQS3+xxby/oY7uqkBLbQsRsPR1xQsw+5FQ8=";
-            cargoHash = "sha256-ovareokcWnGDe2GxyZFSfxU/on2Ad3QLnoSTHkswVB4=";
+            version = "0.24.1";
+            hash = "sha256-dtqPop1xmtd/duzJt02QCZj5zrtVtyvUI8hj4TbeSkc=";
+            cargoHash = "sha256-TyxQTE247lH2Q1vUJQZudrYSHx7DS+DF5ZfbUUpB/XI=";
             description = "Motion graphics and visual effects";
             buildInputs = [ pkgs.alsa-lib ];
           })

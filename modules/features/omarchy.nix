@@ -137,6 +137,8 @@ in
         repo = repoPath;
         flake = "path:${repoPath}";
         attr = osConfig.omarchy.flakeAttr;
+        # the menu's Clean previews and runs the same keep rules as the nh-clean timer
+        cleanArgs = osConfig.programs.nh.clean.extraArgs;
       };
       # config-qs.conf sets this for the quickshell session; set it here too so
       # the helpers also work from a terminal.

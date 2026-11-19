@@ -7,7 +7,21 @@
     enable = true; # Packages menu toggles this
     scope = "system";
     module =
-      { pkgs, ... }:
+      {
+        pkgs,
+        lib,
+        config,
+        ...
+      }:
+      let
+        gs = config.programs.gamescope;
+        # shared by fullscreen and windowed; the wrapper's args can't be undone per call
+        baseArgs = [
+          "--backend sdl"
+          "-r 240"
+          "-S fit"
+        ];
+      in
       {
         programs.steam = {
           enable = true;
@@ -71,13 +85,10 @@
           # sdl: only backend that syncs host clipboard into the game (needs the SDL3
           # patch above for copies made outside the game).
           # output side matches the main monitor; games add only -w/-h
-          args = [
-            "--backend sdl"
+          args = baseArgs ++ [
             "-f"
             "-W 3440"
             "-H 1440"
-            "-r 240"
-            "-S fit"
             "--force-grab-cursor"
           ];
         };
@@ -86,6 +97,12 @@
         environment.systemPackages = [
           (pkgs.writeShellScriptBin "gamescope169" ''
             exec gamescope -w 2560 -h 1440 -- gamemoderun "$@"
+          '')
+          # windowed for tiling: bypasses the wrapper's -f/--force-grab-cursor, keeps its env
+          (pkgs.writeShellScriptBin "gamescopew" ''
+            ${lib.concatMapAttrsStringSep "\n" (k: v: '': "''${${k}:=${v}}"; export ${k}'') gs.env}
+            exec ${lib.getExe' gs.package "gamescope"} ${toString baseArgs} \
+              -W 1920 -H 1080 -- gamemoderun "$@"
           '')
         ];
       };

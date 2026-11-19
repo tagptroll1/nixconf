@@ -14,6 +14,7 @@ import "plugins/services/media" as MediaPlugin
 import "plugins/services/discord" as DiscordPlugin
 import "plugins/services/nightlight" as NightlightPlugin
 import "plugins/services/snitch" as SnitchPlugin
+import "plugins/services/updates" as UpdatesPlugin
 import "plugins/menu" as MenuPlugin
 import "plugins/clipboard" as ClipboardPlugin
 import "plugins/emojis" as EmojisPlugin
@@ -80,6 +81,11 @@ ShellRoot {
     shell: root
   }
 
+  UpdatesPlugin.Service {
+    id: updatesService
+    shell: root
+  }
+
   Item {
     id: idleService
 
@@ -119,7 +125,8 @@ ShellRoot {
     "omarchy.media": mediaService,
     "omarchy.discord": discordService,
     "omarchy.nightlight": nightlightService,
-    "omarchy.idle": idleService
+    "omarchy.idle": idleService,
+    "omarchy.updates": updatesService
   })
 
   function serviceFor(id) {

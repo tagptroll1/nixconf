@@ -23,6 +23,7 @@ in
 
       # Bootloader.
       boot.loader.systemd-boot.enable = true;
+      boot.loader.systemd-boot.configurationLimit = 10; # keeps the ESP from filling
       boot.loader.efi.canTouchEfiVariables = true;
       boot.loader.timeout = 0; # skip menu; hold Space at boot to show it
       boot.kernelPackages = pkgs.linuxPackages_latest;
@@ -100,7 +101,6 @@ in
         alsa.enable = true;
         alsa.support32Bit = true;
         pulse.enable = true;
-        jack.enable = true;
         # ALC4080 (onboard analog, USB-attached) glitches on the S32LE altsetting
         # pipewire picks by default; S16_LE altsetting is clean.
         wireplumber.extraConfig."51-alc4080-s16" = {
@@ -202,13 +202,29 @@ in
             '';
           });
         })
+        # Build plumbing for modules/apps/lutris.nix.
+        # gnome-desktop 51 dropped the RR API from GnomeDesktop-3.0, but lutris only
+        # checks that the namespace loads, then crashes at import on
+        # GnomeDesktop.RRScreen (AttributeError). Gate on RRScreen so lutris falls back
+        # to its xrandr LegacyDisplayManager. Drop once lutris handles this upstream.
+        (final: prev: {
+          lutris-unwrapped = prev.lutris-unwrapped.overridePythonAttrs (old: {
+            postPatch = (old.postPatch or "") + ''
+              substituteInPlace lutris/util/display.py \
+                --replace-fail 'LIB_GNOME_DESKTOP_AVAILABLE = True' \
+                  'LIB_GNOME_DESKTOP_AVAILABLE = hasattr(GnomeDesktop, "RRScreen")'
+            '';
+          });
+        })
         # quickshell only pulls qtbase/qtsvg, whose image plugins are gif/ico/jpeg
         # (+ png/bmp built in). Without qtimageformats, every webp the picker hands
         # Qt directly - the lazy path, before a thumbnail exists - renders blank.
-        (final: prev: {
+        (final: prev: let
+          quickshell = inputs.quickshell.packages.${prev.stdenv.hostPlatform.system}.default;
+        in {
           quickshell = prev.symlinkJoin {
-            name = "quickshell-${prev.quickshell.version}";
-            paths = [ prev.quickshell ];
+            name = "quickshell-${quickshell.version}";
+            paths = [ quickshell ];
             nativeBuildInputs = [ prev.makeWrapper ];
             postBuild = ''
               for bin in $out/bin/*; do
@@ -216,7 +232,7 @@ in
                   --prefix QT_PLUGIN_PATH : ${prev.qt6.qtimageformats}/lib/qt-6/plugins
               done
             '';
-            inherit (prev.quickshell) meta;
+            inherit (quickshell) meta;
           };
         })
       ];
@@ -270,6 +286,21 @@ in
         "nix-command"
         "flakes"
       ];
+      # GC mid-build when free space drops under min-free, until max-free is free
+      nix.settings.min-free = 10 * 1024 * 1024 * 1024;
+      nix.settings.max-free = 50 * 1024 * 1024 * 1024;
+      # scheduled hardlink dedupe; auto-optimise-store would slow every build
+      nix.optimise.automatic = true;
+
+      # nh clean (weekly, root): old generations of every profile plus stale result
+      # gcroots. direnv roots stay so dev shells don't rebuild. Excludes nix.gc.
+      programs.nh = {
+        enable = true;
+        clean = {
+          enable = true;
+          extraArgs = "--keep 5 --keep-since 7d --no-direnv";
+        };
+      };
 
       system.stateVersion = "26.05";
     };

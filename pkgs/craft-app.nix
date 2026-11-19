@@ -1,5 +1,5 @@
-# Shared builder for the storytold Crafting Apps (photocraft, vectorcraft, ...):
-# same Cargo workspace layout, packaging/linux files and runtime needs.
+# Shared builder for the storytold Crafting Apps not yet in nixpkgs (effectcraft,
+# figcraft, ...): same Cargo workspace layout, packaging/linux files and runtime needs.
 # Lives outside modules/ so import-tree and the Packages menu skip it.
 {
   lib,
@@ -53,6 +53,20 @@ rustPlatform.buildRustPackage {
     makeWrapper
     pkg-config
   ];
+
+  # The vendor step skips crates Cargo.lock lists as [[patch.unused]], and cargo
+  # --offline then fails on their [patch] entries.
+  postPatch = ''
+    awk 'FNR == NR {
+          if (/^\[\[patch\.unused\]\]/) { u = 1; next }
+          if (/^\[/) u = 0
+          if (u && /^name = /) { gsub(/"/, "", $3); unused[$3] = 1 }
+          next
+        }
+        /^\[/ { inPatch = /^\[patch/ }
+        !(inPatch && $1 in unused)' Cargo.lock Cargo.toml > Cargo.toml.new
+    mv Cargo.toml.new Cargo.toml
+  '';
 
   # Suites want a display and external test corpora.
   doCheck = false;

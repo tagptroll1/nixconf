@@ -8,6 +8,9 @@
     # only for proton-ge-bin: bump it alone, ahead of nixos-unstable, with
     # `nix flake update nixpkgs-proton`
     nixpkgs-proton.url = "github:NixOS/nixpkgs/master";
+    # only for vencord: Discord's rspack bundle crashes vencord < 1.15.16 (black vesktop);
+    # drop when nixos-unstable catches up
+    nixpkgs-vencord.url = "github:NixOS/nixpkgs/master";
     # only for modules/apps/wowup-cf.nix: nixpkgs lags the release; drop when it catches up
     wowup-cf-appimage = {
       url = "file+https://github.com/WowUp/WowUp.CF/releases/download/v2.25.4/WowUp-CF-2.25.4.AppImage";
@@ -25,6 +28,12 @@
     # mango upstream plus the stage layout
     mangowm = {
       url = "github:tagptroll1/mango";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    # master for 18c95fae4a (lock emits lockStateChanged on unlock; 0.3.2 can't relock
+    # after first unlock); back to nixpkgs once it ships a newer release
+    quickshell = {
+      url = "github:quickshell-mirror/quickshell";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # bwrap sandbox builder for modules/apps/freetube.nix

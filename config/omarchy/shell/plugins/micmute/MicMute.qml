@@ -30,8 +30,9 @@ Item {
   PanelWindow {
     visible: root.muted && root.mainScreen !== null
     screen: root.mainScreen
-    anchors { top: true; left: true }
-    margins { top: Style.space(16); left: Style.space(16) }
+    // Top-only anchor: layer shell centers the surface horizontally.
+    anchors { top: true }
+    margins { top: Style.space(16) }
     implicitWidth: card.width
     implicitHeight: card.height
     color: "transparent"
@@ -56,8 +57,11 @@ Item {
         y: card.borderTop + root.pad
         text: "󰍭"
         font.family: Style.font.family
-        font.pixelSize: Style.font.title
+        font.pixelSize: Style.font.title * 3
         color: Colors.urgent
+        // Nerd Font icons are identical across weights; a same-color outline thickens the strokes.
+        style: Text.Outline
+        styleColor: Colors.urgent
       }
     }
   }

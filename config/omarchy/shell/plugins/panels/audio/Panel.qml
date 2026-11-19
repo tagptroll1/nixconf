@@ -24,7 +24,10 @@ Panel {
     var list = []
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i]
-      if (n && n.isSink && !n.isStream) list.push(n)
+      if (!n || !n.isSink || n.isStream) continue
+      // EasyEffects outputs to the default sink; picking its own sink loops it into silence.
+      if (n.name === "easyeffects_sink") continue
+      list.push(n)
     }
     return list
   }

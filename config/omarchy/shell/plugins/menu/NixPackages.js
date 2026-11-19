@@ -96,10 +96,13 @@ function quote(value) {
 
 // `nix` is what the build wrote to ~/.config/omarchy-nix.json: the checkout to
 // work in, the flake to build and the output name inside it. An empty attr
-// leaves it off, so nixos-rebuild falls back to its own default (the hostname).
+// leaves it off, so nh falls back to its own default (the hostname).
+//
+// nh runs as the user and elevates itself only to activate, prompting on the
+// terminal it was started from.
 function rebuildCommand(nix) {
   var flake = nix.flake || ("path:" + nix.repo)
-  return "nixos-rebuild switch --flake " + quote(flake + (nix.attr ? "#" + nix.attr : ""))
+  return "nh os switch " + quote(flake + (nix.attr ? "#" + nix.attr : ""))
 }
 
 // A terminal is where sudo can prompt and a build can be read. It stays open on
@@ -181,12 +184,16 @@ function passwordPrompt() {
 // here, so a finished build says so wherever the user happens to be looking.
 function rebuildJob(nix, pre) {
   return 'cd ' + quote(nix.repo) + ' || exit 1\n'
-    + 'log=$(mktemp -t nixos-rebuild-XXXXXX.log)\n'
+    + 'log=$(mktemp -t nh-rebuild-XXXXXX.log)\n'
     // The window is gone by now, so this is the only thing that says the
     // password was taken and the build is on its way.
     + 'send-notification -i hammer "Rebuild started…" '
-    + quote((pre ? pre.label + ", then " : "") + "nixos-rebuild switch") + '\n'
-    + '{ ' + (pre ? pre.command + " && " : "") + 'sudo -S -p "" ' + rebuildCommand(nix) + '; } >"$log" 2>&1\n'
+    + quote((pre ? pre.label + ", then " : "") + "nh os switch") + '\n'
+    // No terminal is left for nh's own sudo prompt, so the whole job runs under
+    // the one `sudo -S` (as nixos-rebuild did) and nh is told root is intended.
+    // nom draws for a terminal; in a log it is escape-code noise.
+    + '{ ' + (pre ? pre.command + " && " : "") + 'sudo -S -p "" ' + rebuildCommand(nix)
+    + ' --bypass-root-check --no-nom; } >"$log" 2>&1\n'
     + 'status=$?\n'
     + 'if [[ $status -eq 0 ]]; then\n'
     + '  send-notification -i circle-check "Rebuild complete"\n'
@@ -208,6 +215,57 @@ function updateArgv(nix, input) {
     : { command: "nix flake update", label: "flake update" }))
 }
 
+// Store maintenance runs in a terminal: sudo asks there, the preview has to be
+// read before saying yes, and what nix prints at the end is the point.
+//
+// Clean takes its keep rules from the build (programs.nh.clean.extraArgs), so
+// the menu and the weekly timer never disagree. Without them nh would fall back
+// to keeping one generation, so a missing policy stops it instead.
+function cleanArgv(nix) {
+  return terminalArgv("floating.nixbuild",
+    'args=$1\n'
+    + '[[ -n $args ]] || { echo "No clean policy in ~/.config/omarchy-nix.json yet - rebuild first."; exit 1; }\n'
+    // nh re-runs itself under sudo; one prompt here covers the dry run and the real one.
+    + 'sudo -v || exit 1\n'
+    + 'plan=$(nh clean all --dry $args 2>&1 | sed "s/\\x1b\\[[0-9;]*m//g")\n'
+    + 'printf "\\nnh clean all %s\\n\\n" "$args"\n'
+    + 'awk -v home="$HOME" \'\n'
+    + '  /^- (DEL|OK)/ { if (!(cur in seen)) { seen[cur]; order[++n] = cur } }\n'
+    + '  /^- DEL/ { del[cur]++; next }\n'
+    + '  /^- OK/ { ok[cur]++; next }\n'
+    + '  /^[^- ]/ && !/:/ { cur = $0 }\n'
+    + '  END {\n'
+    + '    for (i = 1; i <= n; i++) {\n'
+    + '      s = order[i]; label = s; sub("^" home, "~", label)\n'
+    + '      if (del[s] + 0 == 0) continue\n'
+    + '      printf "  %-45s delete %4d   keep %3d\\n", label, del[s], ok[s]; any = 1\n'
+    + '    }\n'
+    + '    if (!any) print "  nothing to delete"\n'
+    + '  }\' <<<"$plan"\n'
+    + 'printf "\\nThen nix store gc frees what only those held.\\n"\n'
+    + 'df -h --output=used,avail /nix | awk \'NR == 2 { printf "Store disk now: %s used, %s free\\n\\n", $1, $2 }\'\n'
+    + 'read -rp "Clean now? [y/N] " answer\n'
+    + '[[ $answer == [yY] ]] || exit 0\n'
+    + 'nh clean all $args\n'
+    + 'df -h --output=used,avail /nix | awk \'NR == 2 { printf "\\nStore disk: %s used, %s free\\n", $1, $2 }\'',
+    nix.cleanArgs || "")
+}
+
+// nix has no dry run for this, so the preview says what it does and what it
+// costs rather than what it would free.
+function optimizeArgv() {
+  return terminalArgv("floating.nixbuild",
+    'printf "\\nnix store optimise\\n\\n"\n'
+    + 'printf "  Hard-links identical files in /nix/store. Nothing is deleted.\\n"\n'
+    + 'printf "  Reads every file in the store: long and disk-heavy on a large store.\\n"\n'
+    + 'last=$(systemctl show nix-optimise.service -p ExecMainExitTimestamp --value)\n'
+    + 'printf "  Last scheduled run: %s\\n" "${last:-never}"\n'
+    + 'df -h --output=used,avail /nix | awk \'NR == 2 { printf "  Store disk now: %s used, %s free\\n\\n", $1, $2 }\'\n'
+    + 'read -rp "Optimize now? [y/N] " answer\n'
+    + '[[ $answer == [yY] ]] || exit 0\n'
+    + 'sudo nix store optimise')
+}
+
 // The flake's own inputs from flake.lock, each with the date it is locked at,
 // so the list says how stale each one is before picking it.
 function inputsScript(repo) {
@@ -221,7 +279,7 @@ function inputsScript(repo) {
 function configureArgv(nix, file) {
   return terminalArgv("floating.nixedit",
     'nvim "$1" || exit\nread -rp "Rebuild now? [y/N] " answer\n'
-    + "[[ $answer == [yY] ]] && { cd " + quote(nix.repo) + " && sudo " + rebuildCommand(nix) + "; }",
+    + "[[ $answer == [yY] ]] && { cd " + quote(nix.repo) + " && " + rebuildCommand(nix) + "; }",
     file)
 }
 

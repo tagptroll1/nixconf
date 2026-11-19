@@ -77,14 +77,16 @@ Item {
   // Filled in by the nix build through ~/.config/omarchy-nix.json (see
   // modules/features/omarchy.nix): the checkout to edit, the flake to build and
   // the output name inside it. The defaults only cover a shell running before
-  // that file exists - an empty attr lets nixos-rebuild pick its own.
+  // that file exists - an empty attr lets nh pick its own.
   property string repoPath: Quickshell.env("HOME") + "/nixos-dotfiles"
   property string flakeRef: ""
   property string flakeAttr: ""
+  property string cleanArgs: ""
   readonly property var nixTarget: ({
     repo: root.repoPath,
     flake: root.flakeRef,
-    attr: root.flakeAttr
+    attr: root.flakeAttr,
+    cleanArgs: root.cleanArgs
   })
 
   function loadNixConfig(raw) {
@@ -93,9 +95,14 @@ Item {
     if (nix.repo) root.repoPath = nix.repo
     root.flakeRef = nix.flake || ""
     root.flakeAttr = nix.attr || ""
+    root.cleanArgs = nix.cleanArgs || ""
   }
 
+  // A home-manager symlink into the store: a rebuild swaps the link, and the
+  // watch follows it to the old store file, which never changes. So it is also
+  // re-read on every open, well before any action needs it.
   FileView {
+    id: nixConfigFile
     path: Quickshell.env("HOME") + "/.config/omarchy-nix.json"
     watchChanges: true
     printErrors: false
@@ -118,7 +125,10 @@ Item {
   readonly property var appLibrary: root.shell ? root.shell.appLibrary : null
   property bool deleteConfirmOpen: false
   property var deleteTarget: null
-  onOpenedChanged: if (!opened) { deleteConfirmOpen = false; deleteTarget = null }
+  onOpenedChanged: {
+    if (opened) nixConfigFile.reload()
+    else { deleteConfirmOpen = false; deleteTarget = null }
+  }
   // Bound to the central [menu] section in shell.toml via Colors.qml.
   // Each color already includes its alpha companion (composed in the
   // singleton), so consumers can drop them straight into a Rectangle.
@@ -442,6 +452,18 @@ Item {
 
     if (verb === "close") {
       root.cancel()
+      return
+    }
+
+    if (verb === "clean") {
+      root.cancel()
+      Util.execArgv(NixPackages.cleanArgv(root.nixTarget))
+      return
+    }
+
+    if (verb === "optimize") {
+      root.cancel()
+      Util.execArgv(NixPackages.optimizeArgv())
       return
     }
 
