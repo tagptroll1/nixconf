@@ -19,6 +19,9 @@ BorderSurface {
   property string body: ""
   property string image: ""
   property string category: ""
+  // 0-100 from the spec's `value` hint; -1 draws no bar.
+  property int progress: -1
+  readonly property bool hasProgress: progress >= 0
   // NotificationUrgency: Low=0, Normal=1, Critical=2 (upstream).
   property int urgency: 1
   property double timestamp: 0
@@ -111,7 +114,7 @@ BorderSurface {
       Layout.leftMargin: Style.space(12)
       Layout.rightMargin: Style.space(12)
       Layout.topMargin: root.singleLineToast ? Style.space(7) : Style.space(10)
-      Layout.bottomMargin: root.singleLineToast ? Style.space(7) : Style.space(10)
+      Layout.bottomMargin: root.hasProgress ? Style.space(6) : (root.singleLineToast ? Style.space(7) : Style.space(10))
       spacing: root.collapseRedundantIcon ? 0 : (root.compactGlyph ? Style.space(8) : Style.space(12))
 
       Item {
@@ -197,6 +200,28 @@ BorderSurface {
           elide: Text.ElideRight
           maximumLineCount: 3
         }
+      }
+    }
+
+    Rectangle {
+      Layout.fillWidth: true
+      Layout.leftMargin: Style.space(12)
+      Layout.rightMargin: Style.space(12)
+      Layout.bottomMargin: Style.space(10)
+      visible: root.hasProgress
+      implicitHeight: Style.space(4)
+      radius: height / 2
+      color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.25)
+
+      Rectangle {
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: parent.width * Math.max(0, Math.min(100, root.progress)) / 100
+        radius: parent.radius
+        color: root.accentColor
+
+        Behavior on width { NumberAnimation { duration: 250; easing.type: Easing.OutCubic } }
       }
     }
   }

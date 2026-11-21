@@ -5,13 +5,14 @@ import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
   rmSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
 const source = readFileSync(new URL('../bin/sddm-background-sync', import.meta.url), 'utf8');
 
 function sandbox(t) {
-  const root = mkdtempSync('/tmp/opencode/sddm-background-sync-');
+  const root = mkdtempSync(join(tmpdir(), 'sddm-background-sync-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dest = join(root, 'wallpaper');
   const home = join(root, 'home');

@@ -88,6 +88,13 @@ function shouldRenderCompactGlyph(glyph, iconSource, singleLineToast) {
   return String(glyph || "").length > 0 && String(iconSource || "").length === 0 && !!singleLineToast
 }
 
+// The spec's `value` hint, 0-100; -1 means no bar.
+function normalizeProgress(value) {
+  if (value === undefined || value === null || value === "") return -1
+  var n = Number(value)
+  return isFinite(n) && n >= 0 ? Math.round(Math.min(100, n)) : -1
+}
+
 function normalizedTimeout(value) {
   return typeof value === "number" && isFinite(value) && value >= -1 ? value : -1
 }
@@ -104,6 +111,7 @@ function snapshotOf(notification, timestamp) {
     body: n.body || "",
     image: iconName(n.image),
     category: normalizeCategory(stringHint(n.hints, "category")),
+    progress: normalizeProgress(stringHint(n.hints, "value")),
     urgency: n.urgency,
     expireTimeout: normalizedTimeout(n.expireTimeout),
     timestamp: timestamp === undefined ? Date.now() : timestamp
@@ -112,7 +120,7 @@ function snapshotOf(notification, timestamp) {
 
 // Everything the popup card draws, and therefore everything an in-place
 // update has to write through to the row and its file.
-var POPUP_ROLES = ["app", "appIcon", "summary", "body", "image", "category", "urgency", "expireTimeout"]
+var POPUP_ROLES = ["app", "appIcon", "summary", "body", "image", "category", "progress", "urgency", "expireTimeout"]
 
 function popupRoles() {
   return POPUP_ROLES
@@ -154,6 +162,8 @@ function historyEntry(value, normalUrgency) {
     body: e.body || "",
     image: iconName(e.image),
     category: normalizeCategory(e.category),
+    // A bar in history would claim work that has long since moved on.
+    progress: -1,
     urgency: typeof e.urgency === "number" ? e.urgency : normalUrgency,
     expireTimeout: -1,
     timestamp: e.timestamp || 0
@@ -192,6 +202,7 @@ function parseSettings(raw) {
 function popupEntry(value, normalUrgency) {
   var entry = historyEntry(value, normalUrgency)
   entry.expireTimeout = normalizedTimeout((value || {}).expireTimeout)
+  entry.progress = normalizeProgress((value || {}).progress)
   // Absolute expiry deadline, set only when a restore resets a surviving
   // popup's display lifetime. Kept out of the entry entirely when unset so
   // restored rows match the roles of freshly received ones.
@@ -367,6 +378,7 @@ if (typeof module !== "undefined") {
     isEphemeralApp: isEphemeralApp,
     stringHint: stringHint,
     normalizeCategory: normalizeCategory,
+    normalizeProgress: normalizeProgress,
     iconName: iconName,
     isTextIcon: isTextIcon,
     shouldRenderCompactGlyph: shouldRenderCompactGlyph,

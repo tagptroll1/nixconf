@@ -56,7 +56,7 @@ test('Lucide tint survives icon persistence and restore without tinting other im
     assert.equal(logic.isLucideIcon(icon), false)
   }
   assert.match(card, /layer.enabled: NotificationLogic.isLucideIcon\(root.smallIconSource\)/)
-  assert.match(card, /layer.effect: MultiEffect \{\s+brightness: 1.0\s+colorization: 1.0\s+colorizationColor: Color.notifications.text/)
+  assert.match(card, /layer.effect: MultiEffect \{\s+brightness: 1.0\s+colorization: 1.0\s+colorizationColor: Colors.notifications.text/)
 })
 
 test('category survives snapshot, persistence, restore and history replay', () => {
@@ -76,6 +76,31 @@ test('category survives snapshot, persistence, restore and history replay', () =
   }
   assert.equal(logic.snapshotOf({}).category, '')
   assert.equal(logic.historyEntry({}, 1).category, '')
+})
+
+test('progress hint survives popup persistence, clears on replacement and never reaches history', () => {
+  for (const [value, progress] of [[0, 0], [42, 42], ['55', 55], [150, 100], [42.6, 43]]) {
+    const snapshot = logic.snapshotOf({ id: 7, hints: { value } }, 100)
+    const persisted = logic.persistablePopup(snapshot, '/state/images/').entry
+    const raw = logic.serializePopup(persisted, 1)
+    assert.equal(snapshot.progress, progress)
+    assert.equal(logic.parsePopupFiles(raw, 1)[0].progress, progress)
+    assert.equal(logic.historyRows(raw, [], 1)[0].progress, -1)
+    assert.equal(logic.historyRows('', [snapshot], 1)[0].progress, -1)
+  }
+  for (const value of [undefined, null, '', -1, 'busy', NaN]) {
+    const snapshot = logic.snapshotOf({ hints: value === undefined ? {} : { value } })
+    assert.equal(snapshot.progress, -1)
+    assert.equal(logic.popupEntry(snapshot, 1).progress, -1)
+  }
+  const running = logic.snapshotOf({ id: 7, hints: { value: 60 } }, 100)
+  const done = logic.replacementSnapshot({ id: 7, hints: {} }, 7, 100)
+  assert.ok(logic.popupRoles().includes('progress'))
+  assert.equal(logic.popupRowChanged(running, done), true)
+  assert.equal(done.progress, -1)
+  assert.match(card, /visible: root.hasProgress/)
+  assert.match(service, /required property int progress/)
+  assert.match(service, /progress: cardSlot.progress/)
 })
 
 test('category-only replacements update popup without changing file identity', () => {

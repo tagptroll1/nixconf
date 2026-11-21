@@ -180,25 +180,56 @@ function passwordPrompt() {
     + 'printf "\\n"\n'
 }
 
+// Reads the build log so far into "<percent> <step>". nix announces how many
+// derivations it builds and paths it fetches, then logs one line as each
+// starts, so started/announced is the bar. Phases with no count sit at 0 or 100.
+function progressAwk() {
+  return '/^these [0-9]+ (derivations will be built|paths will be fetched)/ { total += $2 }\n'
+    + '/^this (derivation will be built|path will be fetched)/ { total++ }\n'
+    + '/^(building|copying path) \\047/ { done++ }\n'
+    + '/Building NixOS configuration/ { phase = "eval" }\n'
+    + '/Activating configuration/ { phase = "activate" }\n'
+    + '/Adding configuration to bootloader/ { phase = "boot" }\n'
+    + 'END {\n'
+    + '  if (phase == "activate") print 100, "Activating"\n'
+    + '  else if (phase == "boot") print 100, "Updating bootloader"\n'
+    + '  else if (total > 0) { done = done > total ? total : done + 0; print int(done * 100 / total), "Building " done "/" total }\n'
+    + '  else if (phase == "eval" || !pre) print 0, "Evaluating"\n'
+    + '  else print 0, "Preparing"\n'
+    + '}\n'
+}
+
 // Runs detached, as the user: the notification and the log window come from
 // here, so a finished build says so wherever the user happens to be looking.
 function rebuildJob(nix, pre) {
   return 'cd ' + quote(nix.repo) + ' || exit 1\n'
     + 'log=$(mktemp -t nh-rebuild-XXXXXX.log)\n'
-    // The window is gone by now, so this is the only thing that says the
-    // password was taken and the build is on its way.
-    + 'send-notification -i hammer "Rebuild started…" '
-    + quote((pre ? pre.label + ", then " : "") + "nh os switch") + '\n'
+    + 'label=' + quote((pre ? pre.label + ", then " : "") + "nh os switch") + '\n'
+    + 'elapsed() { printf "%d:%02d" $((SECONDS / 60)) $((SECONDS % 60)); }\n'
+    // The window is gone by now, so this card is the only thing that says the
+    // password was taken and the build is on its way. It stays up until the
+    // result replaces it.
+    + 'id=$(send-notification -p -t 0 --progress 0 -i hammer "Rebuilding…" "$label") || id=0\n'
+    + 'report() {\n'
+    // TERM waits for an in-flight update, so none lands on top of the result.
+    + '  trap exit TERM\n'
+    + '  while sleep 1; do\n'
+    + '    read -r pct step < <(awk -v pre=' + (pre ? 1 : 0) + ' ' + quote(progressAwk()) + ' "$log")\n'
+    + '    send-notification -r "$id" -t 0 --progress "$pct" -i hammer "Rebuilding…" "$label"$\'\\n\'"$step · $(elapsed)" >/dev/null\n'
+    + '  done\n'
+    + '}\n'
+    + 'report & reporter=$!\n'
     // No terminal is left for nh's own sudo prompt, so the whole job runs under
     // the one `sudo -S` (as nixos-rebuild did) and nh is told root is intended.
-    // nom draws for a terminal; in a log it is escape-code noise.
+    // rom draws for a terminal; in a log it is escape-code noise.
     + '{ ' + (pre ? pre.command + " && " : "") + 'sudo -S -p "" ' + rebuildCommand(nix)
-    + ' --bypass-root-check --no-nom; } >"$log" 2>&1\n'
+    + ' --bypass-root-check --no-rom; } >"$log" 2>&1\n'
     + 'status=$?\n'
+    + 'kill "$reporter"; wait "$reporter"\n'
     + 'if [[ $status -eq 0 ]]; then\n'
-    + '  send-notification -i circle-check "Rebuild complete"\n'
+    + '  send-notification -r "$id" -i circle-check "Rebuild complete"\n'
     + 'else\n'
-    + '  send-notification --type error "Rebuild failed" "exit $status"\n'
+    + '  send-notification -r "$id" --type error "Rebuild failed" "exit $status"\n'
     + '  ghostty --class=floating.nixbuild -e bash -lc \'less +G "$1"\' bash "$log"\n'
     + 'fi\n'
 }

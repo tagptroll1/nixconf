@@ -57,11 +57,22 @@ test('sender CLI with mocked notify-send', () => {
         check(['Title', flag, timeout], 'info', iconPath('info'), ['-t', timeout, '--', 'Title']);
       }
     }
+    for (const [value, hint] of [['0', '0'], ['42', '42'], ['100', '100'], ['08', '8']]) {
+      check(['--progress', value, 'Title'], 'info', iconPath('info'), ['-h', `int:value:${hint}`, '--', 'Title']);
+    }
+    for (const flag of ['--replace-id', '-r']) {
+      check([flag, '17', 'Title'], 'info', iconPath('info'), ['-r', '17', '--', 'Title']);
+    }
+    for (const flag of ['--print-id', '-p']) {
+      check([flag, 'Title'], 'info', iconPath('info'), ['-p', '--', 'Title']);
+    }
     check(['--', '--hint=private:value', '$(touch nope); "quoted"\ntext'], 'info', iconPath('info'),
       ['--', '--hint=private:value', '$(touch nope); "quoted"\ntext']);
     for (const args of [[], [''], ['one', 'two', 'three'], ['--type'], ['--icon'], ['-t'],
       ['--type', 'critical', 'Title'], ['-t', '-2', 'Title'], ['-t', 'oops', 'Title'],
-      ['--icon', '', 'Title'], ['Title', '--exec', 'true'], ['--urgency', 'critical', 'Title']]) {
+      ['--icon', '', 'Title'], ['Title', '--exec', 'true'], ['--urgency', 'critical', 'Title'],
+      ['--progress', '101', 'Title'], ['--progress', '-1', 'Title'], ['--progress', '5.5', 'Title'],
+      ['--progress', '0100', 'Title'], ['--progress'], ['-r', 'abc', 'Title'], ['-r', '', 'Title']]) {
       const result = run(args);
       assert.equal(result.status, 1, JSON.stringify(args));
       assert.equal(result.stdout, '', 'invalid input must not call notify-send');

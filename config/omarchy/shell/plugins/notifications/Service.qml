@@ -677,6 +677,7 @@ Item {
         body: "",
         image: "",
         category: "",
+        progress: -1,
         urgency: NotificationUrgency.Low,
         expireTimeout: -1,
         timestamp: Date.now()
@@ -985,6 +986,7 @@ Item {
             required property string body
             required property string image
             required property string category
+            required property int progress
             required property int urgency
             required property double expireTimeout
             required property double timestamp
@@ -1036,6 +1038,7 @@ Item {
               cornerRadius: service.cornerRadius
               fontFamily: service.shell && service.shell.bar ? service.shell.bar.fontFamily : ""
               category: cardSlot.category
+              progress: cardSlot.progress
 
               onCloseRequested: service.dismissPopup(cardSlot.index)
               onCardClicked: service.invokePopupDefault(cardSlot.index)
