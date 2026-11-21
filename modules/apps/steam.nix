@@ -35,6 +35,19 @@
 
         programs.gamemode.enable = true;
 
+        # switch restarts gamemoded before /run/wrappers is regenerated, so it keeps
+        # pkexec'ing the old build's helpers, which the new policy doesn't annotate
+        security.polkit.extraConfig = ''
+          polkit.addRule(function (action, subject) {
+            if (action.id == "org.freedesktop.policykit.exec" &&
+                subject.isInGroup("gamemode") &&
+                /^\/nix\/store\/[a-z0-9]{32}-gamemode-[^\/]+\/libexec\/(cpucorectl|cpugovctl|gpuclockctl|procsysctl)$/
+                  .test(action.lookup("program"))) {
+              return polkit.Result.YES;
+            }
+          });
+        '';
+
         # steam shader pre-compile (fossilize_replay) saturates all cores even at nice 19;
         # SCHED_IDLE + idle io = only runs on cycles game doesn't want
         services.ananicy = {
