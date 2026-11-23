@@ -110,11 +110,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795439722,
-        "narHash": "sha256-QljOOWduShH7AHre84B98jiq8Y19y9tucehNlCNtCKs=",
+        "lastModified": 1795457076,
+        "narHash": "sha256-41VmH6VfSrYcn9CS7og4CiaM1efm/Appe62bUrJMahs=",
         "ref": "refs/heads/main",
-        "rev": "517c88b6ec7ab11d3f9c23b4fa09ac0494a6fd8b",
-        "revCount": 37,
+        "rev": "4b05b5b330ca7fdb0a6bed88d6589af3f565fe1a",
+        "revCount": 40,
         "type": "git",
         "url": "file:///mnt/bigboi/dev/home"
       },
