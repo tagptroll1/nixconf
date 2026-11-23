@@ -25,6 +25,12 @@
       url = "github:tagptroll1/networker";
       flake = false;
     };
+    # Claude Hub (package + hubd service, modules/apps/claude-hub.nix).
+    # git+file sees only committed/staged files; `nix flake update hub` after hub commits.
+    hub = {
+      url = "git+file:///mnt/bigboi/dev/home";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # mango upstream plus the stage layout
     mangowm = {
       url = "github:tagptroll1/mango";

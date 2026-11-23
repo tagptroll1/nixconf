@@ -103,6 +103,26 @@
         "type": "github"
       }
     },
+    "hub": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795433198,
+        "narHash": "sha256-8L04ou7lIW12Qcg0KjCp86PKnhA39YN8PLAGiyV55hk=",
+        "ref": "refs/heads/main",
+        "rev": "480558192a8e213ba267833200d98a6543863d51",
+        "revCount": 31,
+        "type": "git",
+        "url": "file:///mnt/bigboi/dev/home"
+      },
+      "original": {
+        "type": "git",
+        "url": "file:///mnt/bigboi/dev/home"
+      }
+    },
     "import-tree": {
       "locked": {
         "lastModified": 1788467110,
@@ -296,6 +316,7 @@
       "inputs": {
         "flake-parts": "flake-parts",
         "home-manager": "home-manager",
+        "hub": "hub",
         "import-tree": "import-tree",
         "mangowm": "mangowm",
         "networker": "networker",
