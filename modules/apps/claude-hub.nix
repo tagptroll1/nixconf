@@ -15,7 +15,9 @@
         # PATH (bwrap, git, tmux, nix, go, claude), so the unit sets none.
         hubPkg = inputs.hub.packages.${pkgs.stdenv.hostPlatform.system}.default;
         dataDir = "/mnt/bigboi/dev/home";
-        stateDir = "${dataDir}/state";
+        # Outside the hub repo: `nix develop path:` copies the whole flake dir
+        # into the store, so state inside it cost a 16G copy per run.
+        stateDir = "/mnt/bigboi/dev/hub-state";
 
         # /mnt/bigboi is a nofail disk and the user manager sees no mount unit
         # for it, so wait for the state dir here. Failing after the wait lets
