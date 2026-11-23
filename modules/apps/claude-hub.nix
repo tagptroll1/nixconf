@@ -3,11 +3,6 @@
 # Package and service come from the hub repo (flake input `hub`, see flake.nix).
 # `git+file` sees only committed or staged files: commit hub changes, then
 # `nix flake update hub` here, or this keeps building the old revision.
-#
-# One-time setup the module cannot do (no sops on the desktop): run
-# `claude setup-token` and write the token, one line, to
-# ~/.config/hubd/claude-token (chmod 600). hubd refuses a group/world-readable
-# file. Never run hub sessions with --bare: it does not read the token.
 { inputs, ... }:
 {
   apps.claude-hub = {
@@ -44,13 +39,12 @@
           };
           Service = {
             ExecStartPre = waitState;
-            # Loopback only; the token file lives outside the store.
+            # Loopback only.
             ExecStart = builtins.concatStringsSep " " [
               "${hubPkg}/bin/hubd"
               "-addr 127.0.0.1:8390"
               "-state ${stateDir}"
               "-projects ${dataDir}/projects.json"
-              "-claude-token-file %h/.config/hubd/claude-token"
             ];
             # The user's default tmux server socket (/tmp/tmux-<uid>), for the UI "Open" button.
             Environment = [ "TMUX_TMPDIR=/tmp" ];
