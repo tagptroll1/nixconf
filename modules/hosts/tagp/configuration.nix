@@ -31,6 +31,20 @@ in
       networking.hostName = host;
       networking.networkmanager.enable = true;
 
+      # http://hub.local -> hubd web UI (modules/apps/claude-hub.nix) with no proxy
+      # process: kernel redirects loopback :80 to hubd, which allows the name via
+      # -host. .local is mDNS-reserved: works while nsswitch checks files first
+      # and nss-mdns is off.
+      networking.hosts."127.0.0.1" = [ "hub.local" ];
+      # Delete first: firewall reloads re-run this without flushing nat OUTPUT.
+      networking.firewall.extraCommands = ''
+        iptables -t nat -D OUTPUT -d 127.0.0.1 -p tcp --dport 80 -j REDIRECT --to-ports 8390 2>/dev/null || true
+        iptables -t nat -A OUTPUT -d 127.0.0.1 -p tcp --dport 80 -j REDIRECT --to-ports 8390
+      '';
+      networking.firewall.extraStopCommands = ''
+        iptables -t nat -D OUTPUT -d 127.0.0.1 -p tcp --dport 80 -j REDIRECT --to-ports 8390 2>/dev/null || true
+      '';
+
       # The bar's Tailscale panel runs the CLI as this user, so it has to be
       # operator to toggle without root. "client" loosens rp_filter so exit
       # nodes route.

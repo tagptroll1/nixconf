@@ -29,6 +29,8 @@
 
         programs.librewolf = {
           enable = true;
+          # http://hub.local (hubd, loopback): skip HTTPS-Only upgrade for this origin.
+          policies.HttpAllowlist = [ "http://hub.local" ];
           settings = {
             "privacy.clearOnShutdown.history" = false;
             "privacy.clearOnShutdown.cookies" = false;

@@ -47,6 +47,8 @@
               "-addr 127.0.0.1:8390"
               "-state ${stateDir}"
               "-projects ${dataDir}/projects.json"
+              # http://hub.local: /etc/hosts + :80 redirect in hosts/tagp/configuration.nix
+              "-host hub.local"
             ];
             # The user's default tmux server socket (/tmp/tmux-<uid>), for the UI "Open" button.
             Environment = [ "TMUX_TMPDIR=/tmp" ];
