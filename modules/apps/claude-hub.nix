@@ -91,6 +91,8 @@
         # Top dir only: the tree under it can be huge, existing data gets the
         # one-time recursive command from the migration notes.
         fixState = ''
+          # Disk root is 0700 tagp: traverse only so the state dir resolves.
+          setfacl -m u:hubd:--x /mnt/bigboi
           chown hubd:hubshare ${q stateDir}
           chmod 2775 ${q stateDir}
           setfacl -m u:hubd:rwx,u:tagp:rwx,g:hubshare:rwx,m::rwx,d:u:hubd:rwx,d:u:tagp:rwx,d:g:hubshare:rwx,d:m::rwx ${q stateDir}
