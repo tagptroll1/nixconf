@@ -57,6 +57,22 @@
         # hubd + hubctl + the `hub` command. The package wraps hubd's runtime
         # PATH (bwrap, git, tmux, nix, go, claude), so the unit sets none.
         hubPkg = inputs.hub.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        # Worker / reviewer / commit-msg sessions all run at medium effort.
+        # hubd runs claude --restricted (user settings ignored), so the flag rides on its claude.
+        hubClaude = pkgs.symlinkJoin {
+          name = "claude-code-hub";
+          paths = [ pkgs.claude-code ];
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+          postBuild = "wrapProgram $out/bin/claude --add-flags '--effort medium'";
+        };
+        # Service hubd: pnpm + node for the env prepare step (pnpm install --offline).
+        hubdPkg = inputs.hub.lib.mkHubd {
+          claude = hubClaude;
+          extraPath = [
+            pkgs.pnpm
+            pkgs.nodejs
+          ];
+        };
         stateDir = "/mnt/bigboi/dev/hub-state";
         stateHome = "/var/lib/hubd";
         q = lib.escapeShellArg;
@@ -134,8 +150,8 @@
             setfacl -R -d -m u:hubd:rwX,u:tagp:rwX,g:hubshare:rwX,m::rwX "$repo/.git"
             # Working tree top dir only, no default ACL (merge creates files here).
             setfacl -m u:hubd:rwx,g:hubshare:rwx "$repo"
-            # Edit the config as its owner so it does not become root-owned.
-            runuser -u "$(stat -c %U "$repo/.git")" -- git -C "$repo" config core.sharedRepository group || true
+            # No core.sharedRepository: it chmods new dirs g+s, which the unit's
+            # RestrictSUIDSGID turns into EPERM (git worktree add fails).
           done
           # hub project add goes through hubd: file write plus dir write for the atomic rename.
           if [ -e ${q cfg.projectsFile} ]; then
@@ -295,7 +311,7 @@
               ExecStartPre = "+${preStart}";
               # Loopback only.
               ExecStart = builtins.concatStringsSep " " [
-                "${hubPkg}/bin/hubd"
+                "${hubdPkg}/bin/hubd"
                 "-addr 127.0.0.1:8390"
                 "-state ${stateDir}"
                 "-projects ${cfg.projectsFile}"
@@ -362,9 +378,7 @@
 
               # --- kernel surface ---
               ProtectKernelModules = true; # no module loading
-              ProtectKernelLogs = true; # no dmesg/kmsg
               ProtectClock = true; # no clock changes
-              ProtectHostname = true; # sandboxes get their own UTS via bwrap, not the host's
               ProtectProc = "default"; # hubd walks /proc for descendants()
               ProcSubset = "all"; # same reason
               SystemCallArchitectures = "native";
@@ -394,6 +408,12 @@
               # MemoryDenyWriteExecute   Go and node JIT need W+X mappings.
               # ProtectKernelTunables    read-only overmounts on /proc/sys etc. make the kernel
               #                          refuse a fresh procfs in nested user namespaces (bwrap --proc).
+              # ProtectKernelLogs        overmounts the file /proc/kmsg: same procfs refusal
+              #                          ("bwrap: Can't mount proc on /proc"). Not needed: kmsg is
+              #                          root-only, dmesg_restrict=1, syslog() is outside @system-service.
+              # ProtectHostname          overmounts /proc/sys/kernel/{hostname,domainname}: same
+              #                          refusal. sethostname is outside @system-service; bwrap
+              #                          --unshare-uts gives sandboxes their own UTS.
               # ProtectControlGroups     same overmount risk, and bwrap --unshare-cgroup-try;
               #                          retest, enable if bwrap and claude still work.
               # IPAddressAllow           sessions need the internet.
