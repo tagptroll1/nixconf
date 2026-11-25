@@ -3,59 +3,403 @@
 # Package and service come from the hub repo (flake input `hub`, see flake.nix).
 # `git+file` sees only committed or staged files: commit hub changes, then
 # `nix flake update hub` here, or this keeps building the old revision.
+#
+# System scope: hubd runs as its own system user `hubd` so agents it spawns
+# only reach what is granted below, not tagp's secrets. The `hub` CLI and
+# hubctl stay in tagp's home and talk to 127.0.0.1:8390 (no auth change).
+#
+# Grants (nothing is "run as tagp"):
+#   write  state dir, /var/lib/hubd, every services.hubd.repos path, projects.json
+#   read   services.hubd.readPaths (+ extraHomeReadPaths, default none)
+#   git    POSIX ACLs on each repo's .git (hubd-acl.service), group `hubshare`
+#   nix    hubd in nix.settings.allowed-users
+# tagp's tmux (/tmp/tmux-1000) is NOT reachable: the UI "Open" button stays
+# unavailable on purpose.
+#
+# First login (hubd has its own claude login; no LoadCredential, claude
+# refreshes and rewrites it, and the P5 token flag is gone):
+#   sudo -u hubd env HOME=/var/lib/hubd CLAUDE_CONFIG_DIR=/var/lib/hubd/claude claude
+#   then /login, exit, `sudo systemctl restart hubd`.
+# hubd itself needs no read-only secret today, so the unit has no LoadCredential.
+#
+# MIGRATION from the old tagp user unit:
+#   systemctl --user disable --now hubd        # BEFORE the switch
+#   nh os switch -H tagp                        # log out/in: tagp joins hubshare
+#   sudo chown -R hubd:hubshare /mnt/bigboi/dev/hub-state
+#   sudo setfacl -R -m u:hubd:rwX,u:tagp:rwX,g:hubshare:rwX /mnt/bigboi/dev/hub-state
+#   sudo setfacl -R -d -m u:hubd:rwX,u:tagp:rwX,g:hubshare:rwX,m::rwX /mnt/bigboi/dev/hub-state
+#   (one-time, recursive; the unit only fixes the top dir on each start)
+#   sudo systemctl start hubd-acl; then the claude login above; sudo systemctl restart hubd
+# Merges only get group-write on files they create (UMask=0002 + hubshare);
+# existing tracked files stay tagp's. If a merge hits EACCES in a base checkout:
+#   sudo setfacl -R -m u:hubd:rwX,g:hubshare:rwX <repo>
+#
+# Manual isolation check (also: hubd-check-isolation, prints PASS only if all fail):
+#   sudo -u hubd cat /home/tagp/.ssh/id_*     # must fail
+#   sudo -u hubd ls /home/tagp/.claude        # must fail
+#   sudo -u hubd ls /home/tagp                # must fail (only --x traverse)
 { inputs, ... }:
 {
   apps.claude-hub = {
     enable = true; # Packages menu toggles this
-    scope = "home";
+    scope = "system";
     module =
-      { pkgs, ... }:
+      {
+        pkgs,
+        lib,
+        config,
+        ...
+      }:
       let
+        cfg = config.services.hubd;
+        user = "tagp";
+        userHome = config.users.users.${user}.home;
         # hubd + hubctl + the `hub` command. The package wraps hubd's runtime
         # PATH (bwrap, git, tmux, nix, go, claude), so the unit sets none.
         hubPkg = inputs.hub.packages.${pkgs.stdenv.hostPlatform.system}.default;
-        dataDir = "/mnt/bigboi/dev/home";
-        # Outside the hub repo: `nix develop path:` copies the whole flake dir
-        # into the store, so state inside it cost a 16G copy per run.
         stateDir = "/mnt/bigboi/dev/hub-state";
+        stateHome = "/var/lib/hubd";
+        q = lib.escapeShellArg;
 
-        # /mnt/bigboi is a nofail disk and the user manager sees no mount unit
-        # for it, so wait for the state dir here. Failing after the wait lets
-        # Restart=on-failure retry; hubd itself never creates a missing state dir.
-        waitState = pkgs.writeShellScript "hubd-wait-state" ''
+        underHome = p: lib.hasPrefix "${userHome}/" p;
+        homeRepos = lib.filter underHome cfg.repos;
+        # Outside tagp's home the path is plain; inside it needs a bind mount
+        # because ProtectHome=tmpfs hides the rest of the home.
+        plainRepos = lib.filter (p: !underHome p) cfg.repos;
+
+        tools = lib.makeBinPath [
+          pkgs.acl
+          pkgs.coreutils
+          pkgs.git
+          pkgs.util-linux
+        ];
+
+        # Shared by the boot oneshot and (state part) the hubd start.
+        waitState = ''
+          # /mnt/bigboi is a nofail disk and hubd never creates a missing state
+          # dir: wait here, fail after so Restart=on-failure retries.
           for _ in $(seq 60); do
-            [ -d ${stateDir} ] && exit 0
+            [ -d ${q stateDir} ] && break
             sleep 1
           done
-          echo "hubd: ${stateDir} missing (data disk not mounted?)" >&2
-          exit 1
+          if [ ! -d ${q stateDir} ]; then
+            echo "hubd: ${stateDir} missing (data disk not mounted?)" >&2
+            exit 1
+          fi
+        '';
+
+        # Top dir only: the tree under it can be huge, existing data gets the
+        # one-time recursive command from the migration notes.
+        fixState = ''
+          chown hubd:hubshare ${q stateDir}
+          chmod 2775 ${q stateDir}
+          setfacl -m u:hubd:rwx,u:tagp:rwx,g:hubshare:rwx,m::rwx,d:u:hubd:rwx,d:u:tagp:rwx,d:g:hubshare:rwx,d:m::rwx ${q stateDir}
+        '';
+
+        # Root pre-start: runs outside the sandbox and before the unit's mount
+        # namespace is built, so the data disk is mounted when it is set up.
+        preStart = pkgs.writeShellScript "hubd-pre-start" ''
+          export PATH=${tools}
+          ${waitState}
+          ${fixState}
+        '';
+
+        aclScript = pkgs.writeShellScript "hubd-acl" ''
+          export PATH=${tools}
+          ${lib.optionalString (homeRepos != [ ]) ''
+            # Traverse only (no list, no read) so the repo path resolves.
+            # First: it does not depend on the data disk.
+            setfacl -m u:hubd:--x ${q userHome}
+          ''}
+          # Missing data disk (nofail) is not a failure of this oneshot.
+          for _ in $(seq 60); do
+            [ -d ${q stateDir} ] && break
+            sleep 1
+          done
+          if [ ! -d ${q stateDir} ]; then
+            echo "hubd-acl: ${stateDir} missing (data disk not mounted?), nothing more to do" >&2
+            exit 0
+          fi
+          ${fixState}
+          for repo in ${lib.concatMapStringsSep " " q cfg.repos}; do
+            if [ ! -d "$repo/.git" ]; then
+              echo "hubd-acl: skip $repo (no .git)"
+              continue
+            fi
+            # .git: recursive access ACL plus default ACL on directories so
+            # objects hubd writes stay usable by tagp and the reverse.
+            setfacl -R -m u:hubd:rwX,g:hubshare:rwX "$repo/.git"
+            setfacl -R -d -m u:hubd:rwX,u:tagp:rwX,g:hubshare:rwX,m::rwX "$repo/.git"
+            # Working tree top dir only, no default ACL (merge creates files here).
+            setfacl -m u:hubd:rwx,g:hubshare:rwx "$repo"
+            # Edit the config as its owner so it does not become root-owned.
+            runuser -u "$(stat -c %U "$repo/.git")" -- git -C "$repo" config core.sharedRepository group || true
+          done
+          # hub project add goes through hubd: file write plus dir write for the atomic rename.
+          if [ -e ${q cfg.projectsFile} ]; then
+            setfacl -m u:hubd:rw ${q cfg.projectsFile}
+            setfacl -m u:hubd:rwx ${q (builtins.dirOf cfg.projectsFile)}
+          fi
+        '';
+
+        checkIsolation = pkgs.writeShellScriptBin "hubd-check-isolation" ''
+          export PATH=${lib.makeBinPath [ pkgs.coreutils ]}
+          sudo=/run/wrappers/bin/sudo
+          fail=0
+          # Positive controls first: if sudo or the hubd user is broken every
+          # probe would "fail" and a false PASS would follow.
+          if ! "$sudo" -n -u hubd true; then
+            echo "ABORT: 'sudo -n -u hubd true' failed (no passwordless sudo, user missing or nologin?): nothing was checked" >&2
+            exit 2
+          fi
+          if ! "$sudo" -n -u hubd test -r /mnt/bigboi/dev; then
+            echo "ABORT: hubd cannot read /mnt/bigboi/dev (data disk mounted? ACLs applied?): nothing was checked" >&2
+            exit 2
+          fi
+          # Only probe paths that exist (checked as the invoking user, the owner),
+          # otherwise a missing path would count as "denied".
+          # Each probe must FAIL as hubd; success means a leak.
+          denied() {
+            for p in "$@"; do
+              if [ ! -e "$p" ]; then
+                echo "skip (absent): $p"
+                continue
+              fi
+              if [ -d "$p" ]; then cmd=ls; else cmd=cat; fi
+              if "$sudo" -n -u hubd "$cmd" "$p" >/dev/null 2>&1; then
+                echo "LEAK: hubd can $cmd $p"
+                fail=1
+              fi
+            done
+          }
+          denied ${userHome}/.ssh/id_* ${userHome}/.ssh
+          denied ${userHome}/.claude ${userHome}/.claude.json
+          denied ${userHome}/.gnupg ${userHome}/.mozilla ${userHome}/.bash_history
+          denied ${userHome} /tmp/tmux-1000
+          # This checks the host view (file permissions). The unit's own view has
+          # a tmpfs home (ProtectHome=tmpfs): inspect it with
+          # `sudo nsenter -t $(systemctl show -p MainPID --value hubd) -m ls ${userHome}`.
+          if "$sudo" -n -u hubd test -w ${q stateDir}; then
+            echo "ok: hubd writes ${stateDir}"
+          else
+            echo "WARN: hubd cannot write ${stateDir}"
+          fi
+          if [ "$fail" = 0 ]; then
+            echo PASS
+          else
+            echo FAIL
+            exit 1
+          fi
         '';
       in
       {
-        # `hub` = CLI subcommands (task, status, ...) or the tmux hub session.
-        home.packages = [ hubPkg ];
-
-        systemd.user.services.hubd = {
-          Unit = {
-            Description = "Claude Hub daemon (loopback 127.0.0.1:8390)";
-          };
-          Service = {
-            ExecStartPre = waitState;
-            # Loopback only.
-            ExecStart = builtins.concatStringsSep " " [
-              "${hubPkg}/bin/hubd"
-              "-addr 127.0.0.1:8390"
-              "-state ${stateDir}"
-              "-projects ${dataDir}/projects.json"
-              # http://hub.local: /etc/hosts + :80 redirect in hosts/tagp/configuration.nix
-              "-host hub.local"
+        options.services.hubd = {
+          repos = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [
+              "/mnt/bigboi/dev/home"
+              "${userHome}/nixos-dotfiles"
             ];
-            # The user's default tmux server socket (/tmp/tmux-<uid>), for the UI "Open" button.
-            Environment = [ "TMUX_TMPDIR=/tmp" ];
-            Restart = "on-failure";
-            RestartSec = 5;
+            # List EVERY registered project path: projects.json is not readable at
+            # eval time. A repo missing here is read-only for hubd (no worktree merge).
+            description = "Absolute paths of registered repos hubd may write (.git ACLs, merges).";
           };
-          Install.WantedBy = [ "default.target" ];
+          readPaths = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [
+              "/mnt/bigboi/dev"
+              "/mnt/bigboi/Games"
+              "/mnt/bigboi/Godot"
+              "/mnt/bigboi/SteamLibrary"
+              "/mnt/bigboi/Programming"
+            ];
+            description = "Directories hubd's sandboxes may read.";
+          };
+          extraHomeReadPaths = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [ ];
+            description = "Extra paths under tagp's home bind-mounted read-only for hubd.";
+          };
+          projectsFile = lib.mkOption {
+            type = lib.types.str;
+            default = "/mnt/bigboi/dev/home/projects.json";
+            description = "Project registry hubd reads and rewrites.";
+          };
+        };
+
+        config = {
+          # `hub` CLI + hubctl for tagp; they only need 127.0.0.1:8390.
+          home-manager.users.${user}.home.packages = [ hubPkg ];
+
+          users.users.hubd = {
+            isSystemUser = true;
+            group = "hubd";
+            home = stateHome;
+            createHome = false; # StateDirectory creates it
+            shell = "${pkgs.util-linux}/bin/nologin";
+            description = "Claude Hub daemon";
+          };
+          users.groups.hubd = { };
+          # Never add hubd to tagp's primary group: only this shared group.
+          users.groups.hubshare.members = [
+            user
+            "hubd"
+          ];
+
+          # Unset means "*"; keep that meaning while naming hubd explicitly.
+          nix.settings.allowed-users = lib.mkAfter [
+            "*"
+            "hubd"
+          ];
+
+          # bwrap needs user namespaces; make sure a hardened default is not 0.
+          boot.kernel.sysctl."user.max_user_namespaces" = lib.mkDefault 65536;
+
+          environment.systemPackages = [ checkIsolation ];
+
+          systemd.services.hubd-acl = {
+            description = "ACLs for hubd on registered repos and the state dir";
+            wantedBy = [ "multi-user.target" ];
+            after = [ "local-fs.target" ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecStart = aclScript;
+            };
+          };
+
+          systemd.services.hubd = {
+            description = "Claude Hub daemon (loopback 127.0.0.1:8390)";
+            wantedBy = [ "multi-user.target" ];
+            after = [
+              "local-fs.target"
+              "network.target"
+            ];
+            wants = [ "hubd-acl.service" ];
+            # The package wraps its own PATH.
+            path = lib.mkForce [ ];
+            environment = {
+              HOME = stateHome;
+              CLAUDE_CONFIG_DIR = "${stateHome}/claude";
+              XDG_CONFIG_HOME = "${stateHome}/.config";
+            };
+            serviceConfig = {
+              User = "hubd";
+              Group = "hubd";
+              SupplementaryGroups = [ "hubshare" ];
+              StateDirectory = "hubd";
+              StateDirectoryMode = "0750";
+              # "+" = root, outside the sandbox (state dir ownership, ACL).
+              ExecStartPre = "+${preStart}";
+              # Loopback only.
+              ExecStart = builtins.concatStringsSep " " [
+                "${hubPkg}/bin/hubd"
+                "-addr 127.0.0.1:8390"
+                "-state ${stateDir}"
+                "-projects ${cfg.projectsFile}"
+                # http://hub.local: /etc/hosts + :80 redirect in hosts/tagp/configuration.nix
+                "-host hub.local"
+                # No -wrap flag: hubd always wraps sessions in bwrap and refuses to start without it.
+              ];
+              Restart = "on-failure";
+              RestartSec = 5;
+
+              # Files hubd creates stay group-writable for tagp via hubshare.
+              UMask = "0002";
+
+              # --- filesystem ---
+              ProtectSystem = "strict"; # / read-only except the paths below
+              # tmpfs home + binds: only the repos under tagp's home exist for hubd,
+              # nothing else of it is even visible (read-only would show the tree).
+              ProtectHome = "tmpfs";
+              BindPaths = map (p: "-${p}") homeRepos;
+              BindReadOnlyPaths = map (p: "-${p}") cfg.extraHomeReadPaths;
+              ReadOnlyPaths = map (p: "-${p}") cfg.readPaths;
+              # More specific RW paths are applied over the RO parents above.
+              ReadWritePaths = map (p: "-${p}") (
+                [
+                  stateDir
+                  (builtins.dirOf cfg.projectsFile)
+                ]
+                ++ plainRepos
+              );
+              # Defence in depth: invisible even if a bind or ACL is ever too wide.
+              InaccessiblePaths = map (p: "-${userHome}/${p}") [
+                ".ssh"
+                ".gnupg"
+                ".claude"
+                ".claude.json"
+                ".config/sops"
+                ".config/gh"
+                ".local/share/keyrings"
+                ".password-store"
+                ".bash_history"
+                ".zsh_history"
+                ".local/share/fish"
+                ".mozilla"
+                ".librewolf"
+                ".config/chromium"
+                ".config/discord"
+                ".config/vesktop"
+                ".config/Signal"
+                ".config/Slack"
+                ".netrc"
+                ".git-credentials"
+                ".env"
+              ];
+              PrivateTmp = true; # own /tmp; bwrap's tmpfs inside is separate
+              PrivateDevices = true; # minimal /dev; bwrap `--dev /dev` rebuilds its own
+
+              # --- privileges ---
+              NoNewPrivileges = true; # no setuid escalation; bwrap is not setuid here
+              CapabilityBoundingSet = ""; # unprivileged bwrap needs no caps (userns grants its own)
+              RestrictSUIDSGID = true; # nothing may create setuid files
+              LockPersonality = true; # no personality() tricks
+              RestrictRealtime = true; # no realtime scheduling
+              RemoveIPC = true; # drop SysV IPC when the unit stops
+
+              # --- kernel surface ---
+              ProtectKernelModules = true; # no module loading
+              ProtectKernelLogs = true; # no dmesg/kmsg
+              ProtectClock = true; # no clock changes
+              ProtectHostname = true; # sandboxes get their own UTS via bwrap, not the host's
+              ProtectProc = "default"; # hubd walks /proc for descendants()
+              ProcSubset = "all"; # same reason
+              SystemCallArchitectures = "native";
+              # bwrap/claude need mount, unshare, setns, pivot_root, capset, seccomp.
+              SystemCallFilter = [
+                "@system-service"
+                "@mount"
+                "@pkey"
+                "unshare"
+                "setns"
+                "pivot_root"
+                "chroot"
+                "capset"
+                "seccomp"
+                "clone3"
+              ];
+              SystemCallErrorNumber = "EPERM"; # report, do not kill, on a missed syscall
+              # AF_NETLINK: bwrap sets up loopback in --unshare-net via rtnetlink.
+              RestrictAddressFamilies = [
+                "AF_UNIX"
+                "AF_INET"
+                "AF_INET6"
+                "AF_NETLINK"
+              ];
+              # Directives left off:
+              # RestrictNamespaces       bwrap creates user, mnt, pid, ipc, uts, cgroup, net namespaces.
+              # MemoryDenyWriteExecute   Go and node JIT need W+X mappings.
+              # ProtectKernelTunables    read-only overmounts on /proc/sys etc. make the kernel
+              #                          refuse a fresh procfs in nested user namespaces (bwrap --proc).
+              # ProtectControlGroups     same overmount risk, and bwrap --unshare-cgroup-try;
+              #                          retest, enable if bwrap and claude still work.
+              # IPAddressAllow           sessions need the internet.
+              # ProtectProc=invisible /
+              #   ProcSubset=pid         break descendants() and nested /proc mounts.
+              # SystemCallFilter ~@privileged  capset/setns live there; bwrap needs them.
+            };
+          };
         };
       };
   };
