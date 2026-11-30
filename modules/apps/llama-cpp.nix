@@ -1,7 +1,7 @@
 # llama-cpp - CUDA inference server with 5-minute idle VRAM unload
 {
   apps.llama-cpp = {
-    enable = true;
+    enable = false;
     scope = "system";
     module =
       { pkgs, ... }:

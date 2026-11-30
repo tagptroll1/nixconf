@@ -179,8 +179,17 @@ in
       # resets it.
       systemd.services.nvidia-memclock-floor = {
         description = "NVIDIA memory clock floor";
-        wantedBy = [ "multi-user.target" "post-resume.target" ];
-        after = [ "nvidia-persistenced.service" "post-resume.target" ];
+        restartIfChanged = false;
+        reloadIfChanged = false;
+        wantedBy = [
+          "multi-user.target"
+          "post-resume.target"
+        ];
+        after = [
+          "nvidia-persistenced.service"
+          "post-resume.target"
+          "systemd-udev-settle.service"
+        ];
         serviceConfig = {
           Type = "oneshot";
           ExecStart = "${config.hardware.nvidia.package.bin}/bin/nvidia-smi -lmc 810,10501";
@@ -233,22 +242,26 @@ in
         # quickshell only pulls qtbase/qtsvg, whose image plugins are gif/ico/jpeg
         # (+ png/bmp built in). Without qtimageformats, every webp the picker hands
         # Qt directly - the lazy path, before a thumbnail exists - renders blank.
-        (final: prev: let
-          quickshell = inputs.quickshell.packages.${prev.stdenv.hostPlatform.system}.default;
-        in {
-          quickshell = prev.symlinkJoin {
-            name = "quickshell-${quickshell.version}";
-            paths = [ quickshell ];
-            nativeBuildInputs = [ prev.makeWrapper ];
-            postBuild = ''
-              for bin in $out/bin/*; do
-                wrapProgram "$bin" \
-                  --prefix QT_PLUGIN_PATH : ${prev.qt6.qtimageformats}/lib/qt-6/plugins
-              done
-            '';
-            inherit (quickshell) meta;
-          };
-        })
+        (
+          final: prev:
+          let
+            quickshell = inputs.quickshell.packages.${prev.stdenv.hostPlatform.system}.default;
+          in
+          {
+            quickshell = prev.symlinkJoin {
+              name = "quickshell-${quickshell.version}";
+              paths = [ quickshell ];
+              nativeBuildInputs = [ prev.makeWrapper ];
+              postBuild = ''
+                for bin in $out/bin/*; do
+                  wrapProgram "$bin" \
+                    --prefix QT_PLUGIN_PATH : ${prev.qt6.qtimageformats}/lib/qt-6/plugins
+                done
+              '';
+              inherit (quickshell) meta;
+            };
+          }
+        )
       ];
       # pnpm only build-time dep of vesktop (modules/apps/vesktop.nix); remove once
       # nixpkgs bumps pnpm. nixpkgs.config is system-wide, so it cannot live there.
