@@ -317,6 +317,11 @@
                 "-projects ${cfg.projectsFile}"
                 # http://hub.local: /etc/hosts + :80 redirect in hosts/tagp/configuration.nix
                 "-host hub.local"
+                # Read-only LAN listener (hub docs/ops.md); LAN :80 redirects here
+                # (hosts/tagp/configuration.nix). Host must match exactly.
+                "-lan-addr 0.0.0.0:8391"
+                "-lan-host 192.168.0.179:8391"
+                "-lan-host 192.168.0.179"
                 # No -wrap flag: hubd always wraps sessions in bwrap and refuses to start without it.
               ];
               Restart = "on-failure";
