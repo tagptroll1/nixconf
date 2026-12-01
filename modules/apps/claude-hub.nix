@@ -11,7 +11,7 @@
 # Grants (nothing is "run as tagp"):
 #   write  state dir, /var/lib/hubd, every services.hubd.repos path, projects.json
 #   read   services.hubd.readPaths (+ extraHomeReadPaths, default none)
-#   git    POSIX ACLs on each repo's .git (hubd-acl.service), group `hubshare`
+#   git    POSIX ACLs on each repo's .git and working tree (hubd-acl.service), group `hubshare`
 #   nix    hubd in nix.settings.allowed-users
 # tagp's tmux (/tmp/tmux-1000) is NOT reachable: the UI "Open" button stays
 # unavailable on purpose.
@@ -30,9 +30,9 @@
 #   sudo setfacl -R -d -m u:hubd:rwX,u:tagp:rwX,g:hubshare:rwX,m::rwX /mnt/bigboi/dev/hub-state
 #   (one-time, recursive; the unit only fixes the top dir on each start)
 #   sudo systemctl start hubd-acl; then the claude login above; sudo systemctl restart hubd
-# Merges only get group-write on files they create (UMask=0002 + hubshare);
-# existing tracked files stay tagp's. If a merge hits EACCES in a base checkout:
-#   sudo setfacl -R -m u:hubd:rwX,g:hubshare:rwX <repo>
+# Merges rewrite tagp's tracked files: hubd-acl reapplies working tree ACLs on
+# every boot/switch, so new files tagp makes get fixed there too (and by the
+# default ACLs). node_modules is skipped: pnpm hardlinks it into tagp's store.
 #
 # Manual isolation check (also: hubd-check-isolation, prints PASS only if all fail):
 #   sudo -u hubd cat /home/tagp/.ssh/id_*     # must fail
@@ -86,6 +86,7 @@
         tools = lib.makeBinPath [
           pkgs.acl
           pkgs.coreutils
+          pkgs.findutils
           pkgs.git
           pkgs.util-linux
         ];
@@ -148,8 +149,17 @@
             # objects hubd writes stay usable by tagp and the reverse.
             setfacl -R -m u:hubd:rwX,g:hubshare:rwX "$repo/.git"
             setfacl -R -d -m u:hubd:rwX,u:tagp:rwX,g:hubshare:rwX,m::rwX "$repo/.git"
-            # Working tree top dir only, no default ACL (merge creates files here).
-            setfacl -m u:hubd:rwx,g:hubshare:rwx "$repo"
+            # Working tree (top dir included): merges rewrite tagp's tracked files.
+            # Default ACL on dirs keeps new files writable for both users.
+            # Pruned: .git (above), node_modules (pnpm hardlinks into tagp's
+            # store, an ACL would change the store's inodes); symlinks skipped
+            # (find does not follow them; e.g. nix `result`).
+            # A failure (e.g. an immutable file) must not stop the other repos.
+            if ! find "$repo" -xdev \( -path "$repo/.git" -o -name node_modules \) -prune \
+              -o ! -type l -exec setfacl -m u:hubd:rwX,g:hubshare:rwX {} + \
+              -type d -exec setfacl -m d:u:hubd:rwx,d:u:tagp:rwx,d:g:hubshare:rwx,d:m::rwx {} +; then
+              echo "hubd-acl: $repo: working tree ACLs incomplete (see setfacl errors above)" >&2
+            fi
             # No core.sharedRepository: it chmods new dirs g+s, which the unit's
             # RestrictSUIDSGID turns into EPERM (git worktree add fails).
           done
