@@ -13,6 +13,7 @@
 #   read   services.hubd.readPaths (+ extraHomeReadPaths, default none)
 #   git    POSIX ACLs on each repo's .git and working tree (hubd-acl.service), group `hubshare`
 #   nix    hubd in nix.settings.allowed-users
+#   trust  git safe.directory for every services.hubd.repos path (git, libgit2/nix as hubd)
 # tagp's tmux (/tmp/tmux-1000) is NOT reachable: the UI "Open" button stays
 # unavailable on purpose.
 #
@@ -123,6 +124,22 @@
           ${fixState}
         '';
 
+        # Runs as hubd, not root: hubd owns these dirs and could swap them for
+        # symlinks, which a root step would follow. Relinked on every start so a
+        # switch that adds a repo applies it; the store file is read-only.
+        gitLink = pkgs.writeShellScript "hubd-git-link" ''
+          export PATH=${lib.makeBinPath [ pkgs.coreutils ]}
+          mkdir -p ${q "${stateHome}/.config/git"}
+          ln -sfn ${gitConfig} ${q "${stateHome}/.config/git/config"}
+        '';
+
+        # Repos are tagp-owned: git and libgit2 (nix git+file inputs) refuse
+        # them as hubd without this. Listed one by one, never `*`.
+        gitConfig = pkgs.writeText "hubd-gitconfig" ''
+          [safe]
+          ${lib.concatMapStringsSep "\n" (r: "\tdirectory = ${r}") cfg.repos}
+        '';
+
         aclScript = pkgs.writeShellScript "hubd-acl" ''
           export PATH=${tools}
           ${lib.optionalString (homeRepos != [ ]) ''
@@ -230,8 +247,9 @@
               "/mnt/bigboi/dev/C/mango"
             ];
             # List EVERY registered project path: projects.json is not readable at
-            # eval time. A repo missing here is read-only for hubd (no worktree merge).
-            description = "Absolute paths of registered repos hubd may write (.git ACLs, merges).";
+            # eval time. A repo missing here is read-only for hubd (no worktree merge)
+            # and not a git safe.directory.
+            description = "Absolute paths of registered repos hubd may write (.git ACLs, merges) and trusts as git safe.directory.";
           };
           readPaths = lib.mkOption {
             type = lib.types.listOf lib.types.str;
@@ -319,7 +337,10 @@
               StateDirectory = "hubd";
               StateDirectoryMode = "0750";
               # "+" = root, outside the sandbox (state dir ownership, ACL).
-              ExecStartPre = "+${preStart}";
+              ExecStartPre = [
+                "+${preStart}"
+                "${gitLink}"
+              ];
               # Loopback only.
               ExecStart = builtins.concatStringsSep " " [
                 "${hubdPkg}/bin/hubd"
