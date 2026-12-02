@@ -245,6 +245,7 @@
               "/mnt/bigboi/dev/home"
               "${userHome}/nixos-dotfiles"
               "/mnt/bigboi/dev/C/mango"
+              "/mnt/bigboi/dev/nix/nixos"
             ];
             # List EVERY registered project path: projects.json is not readable at
             # eval time. A repo missing here is read-only for hubd (no worktree merge)

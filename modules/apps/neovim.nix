@@ -14,6 +14,9 @@
           tree-sitter # nvim-treesitter main requires the CLI to build parsers
           marksman # markdown LSP
           qt6.qtdeclarative # qmlls, QML LSP
+          svelte-language-server
+          typescript-language-server
+          vscode-langservers-extracted # html, css, json LSPs
         ];
       };
   };
