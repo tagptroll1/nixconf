@@ -49,7 +49,9 @@
           fi
 
           export LD_LIBRARY_PATH="${lib.makeLibraryPath runtimeLibs}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          exec "$appdir/Foreman" "$@"
+          # Foreman runs Factorio headless for preset export. Steam's Factorio is a
+          # generic-linux build behind a #!/bin/bash wrapper, so it needs the FHS env.
+          exec ${lib.getExe pkgs.steam-run} "$appdir/Foreman" "$@"
         '';
 
         foreman2 = pkgs.stdenv.mkDerivation (finalAttrs: {
