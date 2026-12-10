@@ -12,7 +12,7 @@
         # Pinned ahead of nixpkgs; once it catches up, use pkgs.wowup-cf and drop the
         # wowup-cf-appimage input. Bumping means editing this and the input's URL.
         pname = "wowup-cf";
-        version = "2.25.4";
+        version = "2.25.5";
         src = inputs.wowup-cf-appimage;
         appimageContents = pkgs.appimageTools.extract { inherit pname version src; };
       in

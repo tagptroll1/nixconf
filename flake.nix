@@ -11,9 +11,12 @@
     # only for vencord: Discord's rspack bundle crashes vencord < 1.15.16 (black vesktop);
     # drop when nixos-unstable catches up
     nixpkgs-vencord.url = "github:NixOS/nixpkgs/master";
+    # only for the nixpkgs *craft apps: held at their versions while nixpkgs moves on
+    # (vectorcraft 0.25.1 in later nixpkgs fails its patchPhase); bump by editing the rev
+    nixpkgs-craft.url = "github:NixOS/nixpkgs/e713fda5ec9fad59317d86214b1ee646a11896ea";
     # only for modules/apps/wowup-cf.nix: nixpkgs lags the release; drop when it catches up
     wowup-cf-appimage = {
-      url = "file+https://github.com/WowUp/WowUp.CF/releases/download/v2.25.4/WowUp-CF-2.25.4.AppImage";
+      url = "file+https://github.com/WowUp/WowUp.CF/releases/download/v2.25.5/WowUp-CF-2.25.5.AppImage";
       flake = false;
     };
     home-manager = {

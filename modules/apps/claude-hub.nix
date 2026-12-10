@@ -247,6 +247,8 @@
               "/mnt/bigboi/dev/C/mango"
               "/mnt/bigboi/dev/nix/nixos"
               "/mnt/bigboi/dev/rust/foreskin"
+              "/mnt/bigboi/dev/go/nordeatransactionparser"
+              "/mnt/bigboi/dev/go/kcal"
             ];
             # List EVERY registered project path: projects.json is not readable at
             # eval time. A repo missing here is read-only for hubd (no worktree merge)
@@ -331,6 +333,8 @@
               HOME = stateHome;
               CLAUDE_CONFIG_DIR = "${stateHome}/claude";
               XDG_CONFIG_HOME = "${stateHome}/.config";
+              # Post-merge hooks lock + build the dotfiles; HOME here is hubd's, not tagp's.
+              HUB_DOTFILES = "${userHome}/nixos-dotfiles";
             };
             serviceConfig = {
               User = "hubd";

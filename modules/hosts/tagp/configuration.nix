@@ -217,6 +217,13 @@ in
           proton-ge-bin =
             inputs.nixpkgs-proton.legacyPackages.${prev.stdenv.hostPlatform.system}.proton-ge-bin;
         })
+        # Build plumbing for the nixpkgs *craft apps (modules/apps/*craft.nix).
+        (
+          final: prev:
+          prev.lib.genAttrs [ "filmcraft" "lightcraft" "photocraft" "soundcraft" "vectorcraft" ] (
+            name: inputs.nixpkgs-craft.legacyPackages.${prev.stdenv.hostPlatform.system}.${name}
+          )
+        )
         # mopidy: bump core + extensions to mopidy 4 stable (see modules/overlays/mopidy.nix).
         # Build plumbing for modules/apps/mopidy.nix - an overlay is not a home option.
         self.overlays.mopidy

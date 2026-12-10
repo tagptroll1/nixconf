@@ -56,11 +56,11 @@
 
         foreman2 = pkgs.stdenv.mkDerivation (finalAttrs: {
           pname = "foreman2";
-          version = "2.4.0-xplat.1";
+          version = "2.4.0-xplat.3";
 
           src = pkgs.fetchurl {
             url = "https://github.com/JortVlaming/Foreman2-crossplatform/releases/download/v${finalAttrs.version}/Foreman2-v${finalAttrs.version}-linux-x64.tar.gz";
-            hash = "sha256-L4+BzmEmv7aGRlVk3ipk5Ns/VcnlH00IEBpoqx+bAlA=";
+            hash = "sha256-VojKlBly4mvi4xaSThxTs/KbsMtACQRQbOq3MRAG3VU=";
           };
 
           nativeBuildInputs = with pkgs; [

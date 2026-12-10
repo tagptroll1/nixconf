@@ -23,14 +23,14 @@
         mopidy = mprev.mopidy.overridePythonAttrs (
           old:
           {
-            version = "4.0.1";
+            version = "4.0.5";
             src = final.fetchPypi {
               pname = "mopidy";
-              version = "4.0.1";
-              hash = "sha256-dyyfcgJz0ImfclfY7/U4FttnHVHkzYEohf77mDYGRWw=";
+              version = "4.0.5";
+              hash = "sha256-juV9QdyQkj3b8Q0om7u6j9WJ2gn1np8sIWLV3DtOEyg=";
             };
           }
-          // scm "4.0.1"
+          // scm "4.0.5"
           // {
             dependencies = [
               pp.cyclopts
@@ -47,28 +47,19 @@
         mopidy-spotify = mprev.mopidy-spotify.overridePythonAttrs (
           old:
           {
-            version = "5.0.0";
+            version = "5.0.1";
             src = final.fetchPypi {
               pname = "mopidy_spotify";
-              version = "5.0.0";
-              hash = "sha256-2PJL+Jf2rDXrOKh/mIT3Sp/MpU/EjEL26kXHYjmZHMI=";
+              version = "5.0.1";
+              hash = "sha256-VId/7GT+IgHW3+EqfFgVw/OmbKzBTNRPh/wIJMcVsW4=";
             };
           }
-          // scm "5.0.0"
+          // scm "5.0.1"
           // {
             dependencies = [
               mfinal.mopidy
               pp.pykka
               pp.requests
-            ];
-            # 5.0.0 predates the pytest-9 parametrize fix (upstream 5fbc410, post-release);
-            # its test collection dies under pytest 9. Apply the upstream test-only fix.
-            patches = (old.patches or [ ]) ++ [
-              (final.fetchpatch {
-                name = "pytest-single-arg-parametrize.patch";
-                url = "https://github.com/mopidy/mopidy-spotify/commit/5fbc4104d78ef15f81ef080c427551f9d4369873.patch";
-                hash = "sha256-JPy9l8uKWUggpfszpwfMiuNN8abnIlno+zOCB4r5s0s=";
-              })
             ];
             # tests/import-check import mopidy.core -> audio -> Gst, so the GStreamer
             # typelib must be on GI_TYPELIB_PATH during the build.
@@ -82,14 +73,14 @@
         mopidy-mpd = mprev.mopidy-mpd.overridePythonAttrs (
           old:
           {
-            version = "4.0.0";
+            version = "4.1.0";
             src = final.fetchPypi {
               pname = "mopidy_mpd";
-              version = "4.0.0";
-              hash = "sha256-DxGLHEZmXABVddE60ykGoOR3tphHjvbpUKdyCmHhasg=";
+              version = "4.1.0";
+              hash = "sha256-ALKRz5ScSsk9nddkAiYgs+dznpZOupXSgUd/PTXTiWg=";
             };
           }
-          // scm "4.0.0"
+          // scm "4.1.0"
           // {
             dependencies = [
               mfinal.mopidy
