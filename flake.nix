@@ -34,6 +34,12 @@
       url = "git+file:///mnt/bigboi/dev/home";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Foreskin (Rust Foreman2 port, modules/apps/foreskin.nix).
+    # git+file sees only committed/staged files; `nix flake update foreskin` after commits.
+    foreskin = {
+      url = "git+file:///mnt/bigboi/dev/rust/foreskin";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # mango upstream plus the stage layout
     mangowm = {
       url = "github:tagptroll1/mango";
