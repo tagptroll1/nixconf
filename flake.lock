@@ -58,6 +58,26 @@
         "type": "github"
       }
     },
+    "foreskin": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797074629,
+        "narHash": "sha256-xeny1KxTbevh8oZQXZV8isTWJ4NZP+ANIIhmowFIOH8=",
+        "owner": "tagptroll1",
+        "repo": "foreskin",
+        "rev": "2d08eee044e7234639ecced1712bbb661bbeed09",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tagptroll1",
+        "repo": "foreskin",
+        "type": "github"
+      }
+    },
     "hercules-ci-effects": {
       "inputs": {
         "flake-parts": [
@@ -110,11 +130,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796718786,
-        "narHash": "sha256-kUEQegNdGnpJjZiHWmG990Lmnv3ppy5jV9tDP6witnw=",
+        "lastModified": 1796937188,
+        "narHash": "sha256-Z83U4O3x5S3/+G2liQT5QnUR3ulSXR+09GpXXE0PeTo=",
         "ref": "refs/heads/main",
-        "rev": "83d96067a8f85742906d580ca669e848477b666e",
-        "revCount": 179,
+        "rev": "c0fc74b67b85d3b6a48688296f0ab3d15b237d52",
+        "revCount": 183,
         "type": "git",
         "url": "file:///mnt/bigboi/dev/home"
       },
@@ -331,6 +351,7 @@
     "root": {
       "inputs": {
         "flake-parts": "flake-parts",
+        "foreskin": "foreskin",
         "home-manager": "home-manager",
         "hub": "hub",
         "import-tree": "import-tree",

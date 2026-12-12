@@ -331,15 +331,20 @@ in
       # GC mid-build when free space drops under min-free, until max-free is free
       nix.settings.min-free = 10 * 1024 * 1024 * 1024;
       nix.settings.max-free = 50 * 1024 * 1024 * 1024;
+      # nix builds (hub checks, nh os switch) yield to the desktop
+      nix.daemonCPUSchedPolicy = "batch";
+      nix.daemonIOSchedClass = "idle";
       # scheduled hardlink dedupe; auto-optimise-store would slow every build
       nix.optimise.automatic = true;
 
-      # nh clean (weekly, root): old generations of every profile plus stale result
+      # nh clean (daily, root): old generations of every profile plus stale result
       # gcroots. direnv roots stay so dev shells don't rebuild. Excludes nix.gc.
       programs.nh = {
         enable = true;
         clean = {
           enable = true;
+          # weekly let ~300G of dead `path:` flake copies (repos with target/) fill root
+          dates = "daily";
           extraArgs = "--keep 5 --keep-since 7d --no-direnv";
         };
       };

@@ -368,6 +368,11 @@
               # Files hubd creates stay group-writable for tagp via hubshare.
               UMask = "0002";
 
+              # Checks (cargo on all cores) yield to the desktop; full speed when idle.
+              CPUWeight = 20;
+              IOWeight = 20;
+              Nice = 10;
+
               # --- filesystem ---
               ProtectSystem = "strict"; # / read-only except the paths below
               # tmpfs home + binds: only the repos under tagp's home exist for hubd,
