@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import "../../menu/NixPackages.js" as NixPackages
+import "UpdateQueue.js" as UpdateQueue
 
 // What in the repo is behind upstream (check.sh), shared so both bars show one
 // result from one check. Updates go through the Packages menu's password
@@ -44,7 +45,7 @@ Item {
   }
 
   function refresh() {
-    if (!checkProc.running) checkProc.running = true
+    queue.requestCheck()
   }
 
   // A popup opened after an update should not wait an hour to drop the row.
@@ -59,9 +60,13 @@ Item {
       + q(pin.file) + " " + q(pin.new) + " </dev/null"
   }
 
+  // Waits for queued update-only jobs, so the rebuild includes them and never
+  // races them on flake.lock.
   function rebuildAfter(command, label) {
-    Util.execArgv(NixPackages.passwordThenRunArgv(NixPackages.rebuildJob(nixTarget,
-      { command: command, label: label })))
+    queue.whenIdle(function() {
+      Util.execArgv(NixPackages.passwordThenRunArgv(NixPackages.rebuildJob(nixTarget,
+        { command: command, label: label })))
+    })
   }
 
   function updatePin(pin) {
@@ -69,7 +74,37 @@ Item {
   }
 
   function updateInput(name) {
-    Util.execArgv(NixPackages.updateArgv(nixTarget, name))
+    queue.whenIdle(function() { Util.execArgv(NixPackages.updateArgv(nixTarget, name)) })
+  }
+
+  // Update without rebuilding: the change is an uncommitted edit in the repo
+  // (pin file or flake.lock), applied by the next rebuild. Jobs run one at a
+  // time so two never write flake.lock together.
+  // Names queued or running, for the rows' disabled state.
+  property var busyNames: []
+
+  readonly property var queue: UpdateQueue.create({
+    quote: NixPackages.quote,
+    repo: function() { return root.nixTarget.repo },
+    run: function(argv) { onlyProc.command = argv; onlyProc.running = true },
+    notify: function(argv) { Quickshell.execDetached(argv) },
+    check: function() { checkProc.running = true },
+    changed: function() { root.busyNames = root.queue ? root.queue.labels() : [] }
+  })
+
+  function bumpPinOnly(pin) {
+    queue.enqueue(bumpCommand(pin), pin.name)
+  }
+
+  function updateInputOnly(name) {
+    queue.enqueue("nix flake update " + NixPackages.quote(name), name)
+  }
+
+  Process {
+    id: onlyProc
+    stdout: StdioCollector { }
+    stderr: StdioCollector { }
+    onExited: function(code) { root.queue.exited(code, stderr.text) }
   }
 
   // Every pin and input in one rebuild. The first failure stops the chain, so
@@ -92,7 +127,10 @@ Item {
   Process {
     id: checkProc
     command: ["bash", root.dir + "/check.sh", root.nixTarget.repo]
-    onRunningChanged: root.checking = running
+    onRunningChanged: {
+      root.checking = running
+      if (!running) root.queue.checkFinished()
+    }
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {

@@ -300,14 +300,18 @@ Panel {
             bar: root.bar
             title: "Pinned builds"
             rows: root.updates ? root.updates.pins : []
+            busyNames: root.updates ? root.updates.busyNames : []
             onUpdateRequested: function(row) { root.close(); root.updates.updatePin(row) }
+            onUpdateOnlyRequested: function(row) { root.updates.bumpPinOnly(row) }
           }
 
           UpdateGroup {
             bar: root.bar
             title: "Flake inputs"
             rows: root.updates ? root.updates.inputs : []
+            busyNames: root.updates ? root.updates.busyNames : []
             onUpdateRequested: function(row) { root.close(); root.updates.updateInput(row.name) }
+            onUpdateOnlyRequested: function(row) { root.updates.updateInputOnly(row.name) }
           }
 
           // nixpkgs moves as one input, so these update through its row above.
@@ -323,7 +327,9 @@ Panel {
             bar: root.bar
             title: "Master tracked"
             rows: root.updates ? root.updates.masterInputs : []
+            busyNames: root.updates ? root.updates.busyNames : []
             onUpdateRequested: function(row) { root.close(); root.updates.updateInput(row.name) }
+            onUpdateOnlyRequested: function(row) { root.updates.updateInputOnly(row.name) }
           }
         }
       }

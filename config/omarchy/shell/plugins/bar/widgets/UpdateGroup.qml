@@ -12,7 +12,10 @@ Column {
   property string title
   property var rows: []
   property bool updatable: true
+  // Names with an update-only job queued or running.
+  property var busyNames: []
   signal updateRequested(var row)
+  signal updateOnlyRequested(var row)
 
   visible: rows.length > 0
   width: parent ? parent.width : 0
@@ -42,12 +45,12 @@ Column {
       }
       width: group.width
       implicitHeight: Math.max(entryText.implicitHeight + Style.space(8),
-        updateButton.visible ? updateButton.height : 0)
+        updateButton.visible ? Math.max(updateButton.height, updateOnlyButton.height) : 0)
 
       Column {
         id: entryText
         anchors.left: parent.left
-        anchors.right: updateButton.visible ? updateButton.left : parent.right
+        anchors.right: updateOnlyButton.visible ? updateOnlyButton.left : parent.right
         anchors.leftMargin: Style.space(6)
         anchors.rightMargin: Style.space(6)
         anchors.verticalCenter: parent.verticalCenter
@@ -70,6 +73,22 @@ Column {
           font.pixelSize: Style.font.caption
           elide: Text.ElideRight
         }
+      }
+
+      PanelActionButton {
+        id: updateOnlyButton
+        visible: group.updatable
+        anchors.right: updateButton.left
+        anchors.rightMargin: Style.space(4)
+        anchors.verticalCenter: parent.verticalCenter
+        iconText: "󰇚"
+        tooltipText: "Update only (no rebuild)"
+        foreground: group.bar.foreground
+        fontFamily: group.bar.fontFamily
+        // Queued or running: a second click would only queue it again.
+        enabled: group.busyNames.indexOf(entry.modelData.name) < 0
+        opacity: enabled ? 1 : 0.4
+        onClicked: group.updateOnlyRequested(entry.modelData)
       }
 
       PanelActionButton {
