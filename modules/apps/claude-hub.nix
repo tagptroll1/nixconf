@@ -81,6 +81,7 @@
           postBuild = ''
             wrapProgram $out/bin/hub \
               --set-default HUB_ADDR ${rootUrl} \
+              --set-default HUB_DIR /mnt/bigboi/dev/home \
               --run 'export HUB_TOKEN_FILE="''${HUB_TOKEN_FILE-$HOME/.config/hub/token}"'
           '';
         };
@@ -395,6 +396,10 @@
                 # What the root may ask of this machine. git, hooks and
                 # env-command stay local only.
                 "-allow-remote checks,env-deps,sync,chat,commitmsg,clone"
+                # Sessions must not see the data disk outside these dirs.
+                "-hide /mnt/bigboi:dev,Games,Godot,SteamLibrary,Programming"
+                # The setup chat reads the dirs beside the state dir (read only).
+                "-setup-root beside-state"
                 # No -wrap flag: hubd always wraps sessions in bwrap and refuses to start without it.
               ];
               Restart = "on-failure";
