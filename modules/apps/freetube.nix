@@ -12,9 +12,19 @@
       { pkgs, lib, ... }:
       let
         # Loads the palette omarchy-theme-set-freetube writes.
-        freetube = pkgs.freetube.overrideAttrs (old: {
-          patches = old.patches ++ [ ../../patches/freetube-omarchy-theme.patch ];
-        });
+        freetube = pkgs.freetube.overrideAttrs (
+          finalAttrs: old: {
+            version = "0.26.1";
+            src = old.src.override {
+              tag = "v${finalAttrs.version}-beta";
+              hash = "sha256-usQGw3BSiAhzUpFgew+bo50K2s4bSCJk0CvwLXnae20=";
+            };
+            pnpmDeps = old.pnpmDeps.overrideAttrs {
+              outputHash = "sha256-7cxg384UNK7hIGlwxwxXpn6z8nERmb62Wb9j7MsOfbE=";
+            };
+            patches = old.patches ++ [ ../../patches/freetube-omarchy-theme.patch ];
+          }
+        );
 
         mkNixPak = inputs.nixpak.lib.nixpak { inherit lib pkgs; };
         sandbox = mkNixPak {
