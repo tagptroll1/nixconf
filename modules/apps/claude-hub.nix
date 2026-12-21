@@ -319,6 +319,14 @@
             };
           };
 
+          # Workers and checks (cargo, go test -race on all cores) yield to the desktop
+          # under load; hard cap keeps 8 of 24 threads free even when the desktop is idle.
+          systemd.slices.hub.sliceConfig = {
+            CPUWeight = 20;
+            IOWeight = 20;
+            CPUQuota = "1600%";
+          };
+
           systemd.services.hubd = {
             description = "Claude Hub daemon (loopback 127.0.0.1:8390)";
             wantedBy = [ "multi-user.target" ];
@@ -368,9 +376,9 @@
               # Files hubd creates stay group-writable for tagp via hubshare.
               UMask = "0002";
 
-              # Checks (cargo on all cores) yield to the desktop; full speed when idle.
-              CPUWeight = 20;
-              IOWeight = 20;
+              # Own top-level slice: in system.slice the weight only competed with other
+              # services, and system.slice vs user.slice split CPU 50/50 under load.
+              Slice = "hub.slice";
               Nice = 10;
 
               # --- filesystem ---
