@@ -4,9 +4,23 @@
 # `git+file` sees only committed or staged files: commit hub changes, then
 # `nix flake update hub` here, or this keeps building the old revision.
 #
+# This machine is a runner (`hubd runner`) of the root hub at hub.ybmn.no: the
+# root keeps the tasks and the UI, agents and their worktrees stay here. The unit
+# only connects out; 127.0.0.1:8393 serves its own sessions.
+#
 # System scope: hubd runs as its own system user `hubd` so agents it spawns
 # only reach what is granted below, not tagp's secrets. The `hub` CLI and
-# hubctl stay in tagp's home and talk to 127.0.0.1:8390 (no auth change).
+# hubctl stay in tagp's home and talk to the root with tagp's personal access
+# token (~/.config/hub/token, created in the root UI). git and hooks stay local
+# (-allow-remote): merge a task here with
+#   HUB_ADDR=127.0.0.1:8393 HUB_TOKEN_FILE= hub task git FULL-ID merge PROJECT
+#
+# The runner's Kanidm API token is /var/lib/hubd/runner-token (owner hubd,
+# 0600). systemd hands it to the daemon as a credential and hides the file from
+# the unit: sessions run as hubd too and could otherwise read it.
+#
+# Projects are this machine's projects.json: edit it by hand, `hub project add`
+# only reaches the root's own registry.
 #
 # Grants (nothing is "run as tagp"):
 #   write  state dir, /var/lib/hubd, every services.hubd.repos path, projects.json
@@ -21,7 +35,6 @@
 # refreshes and rewrites it, and the P5 token flag is gone):
 #   sudo -u hubd env HOME=/var/lib/hubd CLAUDE_CONFIG_DIR=/var/lib/hubd/claude claude
 #   then /login, exit, `sudo systemctl restart hubd`.
-# hubd itself needs no read-only secret today, so the unit has no LoadCredential.
 #
 # MIGRATION from the old tagp user unit:
 #   systemctl --user disable --now hubd        # BEFORE the switch
@@ -58,6 +71,19 @@
         # hubd + hubctl + the `hub` command. The package wraps hubd's runtime
         # PATH (bwrap, git, tmux, nix, go, claude), so the unit sets none.
         hubPkg = inputs.hub.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        # tagp's `hub` (terminal session, `.mcp.json`) talks to the root. A wrapper,
+        # so it needs no new login; set either variable to override, empty
+        # HUB_TOKEN_FILE = send no token (the runner's loopback).
+        hubCli = pkgs.symlinkJoin {
+          name = "hub-cli-root";
+          paths = [ hubPkg ];
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+          postBuild = ''
+            wrapProgram $out/bin/hub \
+              --set-default HUB_ADDR ${rootUrl} \
+              --run 'export HUB_TOKEN_FILE="''${HUB_TOKEN_FILE-$HOME/.config/hub/token}"'
+          '';
+        };
         # Worker / reviewer / commit-msg sessions all run at medium effort.
         # hubd runs claude --restricted (user settings ignored), so the flag rides on its claude.
         hubClaude = pkgs.symlinkJoin {
@@ -76,6 +102,8 @@
         };
         stateDir = "/mnt/bigboi/dev/hub-state";
         stateHome = "/var/lib/hubd";
+        rootUrl = "https://hub.ybmn.no";
+        runnerToken = "${stateHome}/runner-token";
         q = lib.escapeShellArg;
 
         underHome = p: lib.hasPrefix "${userHome}/" p;
@@ -218,7 +246,7 @@
             done
           }
           denied ${userHome}/.ssh/id_* ${userHome}/.ssh
-          denied ${userHome}/.claude ${userHome}/.claude.json
+          denied ${userHome}/.claude ${userHome}/.claude.json ${userHome}/.config/hub
           denied ${userHome}/.gnupg ${userHome}/.mozilla ${userHome}/.bash_history
           denied ${userHome} /tmp/tmux-1000
           # This checks the host view (file permissions). The unit's own view has
@@ -279,8 +307,8 @@
         };
 
         config = {
-          # `hub` CLI + hubctl for tagp; they only need 127.0.0.1:8390.
-          home-manager.users.${user}.home.packages = [ hubPkg ];
+          # `hub` CLI + hubctl for tagp, against the root.
+          home-manager.users.${user}.home.packages = [ hubCli ];
 
           users.users.hubd = {
             isSystemUser = true;
@@ -328,7 +356,7 @@
           };
 
           systemd.services.hubd = {
-            description = "Claude Hub daemon (loopback 127.0.0.1:8390)";
+            description = "Claude Hub runner for ${rootUrl}";
             wantedBy = [ "multi-user.target" ];
             after = [
               "local-fs.target"
@@ -355,19 +383,18 @@
                 "+${preStart}"
                 "${gitLink}"
               ];
-              # Loopback only.
+              LoadCredential = "runner-token:${runnerToken}";
               ExecStart = builtins.concatStringsSep " " [
-                "${hubdPkg}/bin/hubd"
-                "-addr 127.0.0.1:8390"
+                "${hubdPkg}/bin/hubd runner"
+                "-server ${rootUrl}"
+                "-name desktop"
                 "-state ${stateDir}"
                 "-projects ${cfg.projectsFile}"
-                # http://hub.local: /etc/hosts + :80 redirect in hosts/tagp/configuration.nix
-                "-host hub.local"
-                # Read-only LAN listener (hub docs/ops.md); LAN :80 redirects here
-                # (hosts/tagp/configuration.nix). Host must match exactly.
-                "-lan-addr 0.0.0.0:8391"
-                "-lan-host 192.168.0.179:8391"
-                "-lan-host 192.168.0.179"
+                "-kanidm https://auth.ybmn.no"
+                "-token-file %d/runner-token"
+                # What the root may ask of this machine. git, hooks and
+                # env-command stay local only.
+                "-allow-remote checks,env-deps,sync,chat,commitmsg,clone"
                 # No -wrap flag: hubd always wraps sessions in bwrap and refuses to start without it.
               ];
               Restart = "on-failure";
@@ -398,7 +425,9 @@
                 ++ plainRepos
               );
               # Defence in depth: invisible even if a bind or ACL is ever too wide.
-              InaccessiblePaths = map (p: "-${userHome}/${p}") [
+              # The token: PID 1 reads it for LoadCredential outside this view.
+              InaccessiblePaths = [ "-${runnerToken}" ] ++ map (p: "-${userHome}/${p}") [
+                ".config/hub"
                 ".ssh"
                 ".gnupg"
                 ".claude"
