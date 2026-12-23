@@ -21,18 +21,25 @@
 # or HUB_HUB=root goes through its proxy. A user-set HUB_ADDR/HUB_TOKEN_FILE
 # still reaches the root directly (token from the root UI, ~/.config/hub/token).
 #
-# Tokens (owner hubd, 0600; systemd hands each to ONE unit as a credential and
-# hides both files from both units: sessions run as hubd and could read them):
+# Tokens and ssh key (owner hubd, 0600; systemd hands each token to ONE unit and
+# the key to both as credentials, and hides all files from both units: sessions
+# run as hubd and could read them):
 #   root-token    (hubd)        root UI -> Settings -> access tokens -> new token
 #                               `desktop-local-hub`, then
 #     sudo install -m 0600 -o hubd -g hubd /dev/stdin /var/lib/hubd/root-token
 #   runner-token  (hubd-runner) the runner's Kanidm API token
 #     (same install command, path /var/lib/hubd/runner-token)
+#   git-ssh-key   (both)        passphrase-less key, public half added with write
+#                               access on GitHub and git.ybmn.no (one key, both hosts):
+#     sudo install -m 0600 -o hubd -g hubd /dev/stdin /var/lib/hubd/git-ssh-key
+#   Without these files both units fail to start.
 # The local state dir is created once by hand (the units fix its ACL, not create it):
 #   sudo install -d -m 0750 -o hubd -g hubshare /mnt/bigboi/dev/hub-state-local
 #
-# Merging a root task: git and hooks stay local (-allow-remote), the local hubd
-# routes them to the local runner. Use the hub.local UI (switch to root), or
+# Merging a root task: the runner accepts git and push (-allow-remote; hooks and
+# env-command stay off), so auto merge, auto push and merge clicks in the root UI
+# work. Whoever controls the root can merge into and push these repos. Also from
+# the hub.local UI (switch to root), or
 #   hub --hub root task git FULL-ID merge PROJECT
 #
 # Restart test after a switch:
@@ -133,6 +140,7 @@
         rootUrl = "https://hub.ybmn.no";
         runnerToken = "${stateHome}/runner-token";
         rootToken = "${stateHome}/root-token";
+        gitSshKey = "${stateHome}/git-ssh-key";
         q = lib.escapeShellArg;
 
         underHome = p: lib.hasPrefix "${userHome}/" p;
@@ -189,6 +197,14 @@
           export PATH=${lib.makeBinPath [ pkgs.coreutils ]}
           mkdir -p ${q "${stateHome}/.config/git"}
           ln -sfn ${gitConfig} ${q "${stateHome}/.config/git/config"}
+          ln -sfn ${gitIgnore} ${q "${stateHome}/.config/git/ignore"}
+        '';
+
+        # tagp's global ignore is not visible to hubd: without this it sees
+        # clean repos as dirty (`?? .claude/`) and auto push refuses them.
+        gitIgnore = pkgs.writeText "hubd-gitignore" ''
+          **/.claude/settings.local.json
+          **/.claude/.cc-writes/
         '';
 
         # Repos are tagp-owned: git and libgit2 (nix git+file inputs) refuse
@@ -198,107 +214,22 @@
           ${lib.concatMapStringsSep "\n" (r: "\tdirectory = ${r}") cfg.repos}
         '';
 
-        aclScript = pkgs.writeShellScript "hubd-acl" ''
-          export PATH=${tools}
-          ${lib.optionalString (homeRepos != [ ]) ''
-            # Traverse only (no list, no read) so the repo path resolves.
-            # First: it does not depend on the data disk.
-            setfacl -m u:hubd:--x ${q userHome}
-          ''}
-          # Missing data disk (nofail) is not a failure of this oneshot.
-          for _ in $(seq 60); do
-            [ -d ${q stateDir} ] && break
-            sleep 1
-          done
-          if [ ! -d ${q stateDir} ]; then
-            echo "hubd-acl: ${stateDir} missing (data disk not mounted?), nothing more to do" >&2
-            exit 0
-          fi
-          # The local dir is created by hand once: absent is not a failure here.
-          ${lib.concatMapStrings (d: ''
-            if [ -d ${q d} ]; then
-              ${fixState d}
-            fi
-          '') stateDirs}
-          for repo in ${lib.concatMapStringsSep " " q cfg.repos}; do
-            if [ ! -d "$repo/.git" ]; then
-              echo "hubd-acl: skip $repo (no .git)"
-              continue
-            fi
-            # .git: recursive access ACL plus default ACL on directories so
-            # objects hubd writes stay usable by tagp and the reverse.
-            setfacl -R -m u:hubd:rwX,g:hubshare:rwX "$repo/.git"
-            setfacl -R -d -m u:hubd:rwX,u:tagp:rwX,g:hubshare:rwX,m::rwX "$repo/.git"
-            # Working tree (top dir included): merges rewrite tagp's tracked files.
-            # Default ACL on dirs keeps new files writable for both users.
-            # Pruned: .git (above), node_modules (pnpm hardlinks into tagp's
-            # store, an ACL would change the store's inodes); symlinks skipped
-            # (find does not follow them; e.g. nix `result`).
-            # A failure (e.g. an immutable file) must not stop the other repos.
-            if ! find "$repo" -xdev \( -path "$repo/.git" -o -name node_modules \) -prune \
-              -o ! -type l -exec setfacl -m u:hubd:rwX,g:hubshare:rwX {} + \
-              -type d -exec setfacl -m d:u:hubd:rwx,d:u:tagp:rwx,d:g:hubshare:rwx,d:m::rwx {} +; then
-              echo "hubd-acl: $repo: working tree ACLs incomplete (see setfacl errors above)" >&2
-            fi
-            # No core.sharedRepository: it chmods new dirs g+s, which the unit's
-            # RestrictSUIDSGID turns into EPERM (git worktree add fails).
-          done
-          # hub project add goes through hubd: file write plus dir write for the atomic rename.
-          if [ -e ${q cfg.projectsFile} ]; then
-            setfacl -m u:hubd:rw ${q cfg.projectsFile}
-            setfacl -m u:hubd:rwx ${q (builtins.dirOf cfg.projectsFile)}
-          fi
-        '';
-
-        checkIsolation = pkgs.writeShellScriptBin "hubd-check-isolation" ''
-          export PATH=${lib.makeBinPath [ pkgs.coreutils ]}
-          sudo=/run/wrappers/bin/sudo
-          fail=0
-          # Positive controls first: if sudo or the hubd user is broken every
-          # probe would "fail" and a false PASS would follow.
-          if ! "$sudo" -n -u hubd true; then
-            echo "ABORT: 'sudo -n -u hubd true' failed (no passwordless sudo, user missing or nologin?): nothing was checked" >&2
-            exit 2
-          fi
-          if ! "$sudo" -n -u hubd test -r /mnt/bigboi/dev; then
-            echo "ABORT: hubd cannot read /mnt/bigboi/dev (data disk mounted? ACLs applied?): nothing was checked" >&2
-            exit 2
-          fi
-          # Only probe paths that exist (checked as the invoking user, the owner),
-          # otherwise a missing path would count as "denied".
-          # Each probe must FAIL as hubd; success means a leak.
-          denied() {
-            for p in "$@"; do
-              if [ ! -e "$p" ]; then
-                echo "skip (absent): $p"
-                continue
-              fi
-              if [ -d "$p" ]; then cmd=ls; else cmd=cat; fi
-              if "$sudo" -n -u hubd "$cmd" "$p" >/dev/null 2>&1; then
-                echo "LEAK: hubd can $cmd $p"
-                fail=1
-              fi
-            done
-          }
-          denied ${userHome}/.ssh/id_* ${userHome}/.ssh
-          denied ${userHome}/.claude ${userHome}/.claude.json ${userHome}/.config/hub
-          denied ${userHome}/.gnupg ${userHome}/.mozilla ${userHome}/.bash_history
-          denied ${userHome} /tmp/tmux-1000
-          # This checks the host view (file permissions). The unit's own view has
-          # a tmpfs home (ProtectHome=tmpfs): inspect it with
-          # `sudo nsenter -t $(systemctl show -p MainPID --value hubd) -m ls ${userHome}`.
-          if "$sudo" -n -u hubd test -w ${q stateDir}; then
-            echo "ok: hubd writes ${stateDir}"
-          else
-            echo "WARN: hubd cannot write ${stateDir}"
-          fi
-          if [ "$fail" = 0 ]; then
-            echo PASS
-          else
-            echo FAIL
-            exit 1
-          fi
-        '';
+        # ACL oneshot script and isolation check live in their own file.
+        acl = import ./_claude-hub-acl.nix {
+          inherit
+            pkgs
+            lib
+            cfg
+            userHome
+            stateDir
+            stateDirs
+            homeRepos
+            tools
+            fixState
+            q
+            ;
+        };
+        inherit (acl) aclScript checkIsolation;
       in
       {
         options.services.hubd = {
@@ -371,6 +302,17 @@
 
           environment.systemPackages = [ checkIsolation ];
 
+          # hubd's fetch and push (-git-ssh-key uses StrictHostKeyChecking=yes):
+          # host keys must be known, and Forgejo listens on 2222.
+          programs.ssh.knownHosts = {
+            "github.com".publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+            "[git.ybmn.no]:2222".publicKey = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQCykOZwMzG0LhqxevkfVp7nsUCEx2i/nZyiVZJIUGrezazDLuzFTHkssFDfC2palEf8s8xf0i6nX95A+t3uqncBTqmbQQe3eEBY9vfqZogUdHufp2HJkL3FGz4oLW9SaXmWWNtjcaK/qaZKVumnrSibNW6w9xIIUsgJcLEPE/dCX/eSBACoB2dOla6ZMDB1hwATdOqISt5r/9uIY7gld9cYfb4kMZQeNT8x5ICxcNCxwmFfx6DYK3rzgVxArLzL8HTLKF/670AZh+ZYxoY45T4JO0ZakPeD7UETGrNu3T/Sdhsg/hPoG85cygKu498l8ntk4SuRtHNTXlHBkildDht8t2ZYMjo/W+M67nYan9UHpftf3kaGY9olmfijJjVqBgGIKiG1235IuEMeaHrGDr7igpv+ogPwV6qhijGMU2lnnTRIqpeFnX89OK66v+//387ANmHFJ9RTt1pPjmz4XL7yhPDxx4WJfmVvk6ju9tcarY1z34zln7JVjv/zrxjoV9uf5L1x8HWQS4y/jfJPXqByMba9TvxRd57QWh4IZ9njmGvM0wD8W8hbOd1HEOV9IZwIbrA4HnEBhdnAN93akUNbFTSJcj9+H5r/BLvklbJ5GmsPBFJEJgsg+72LPqvyQlFjQxPql3T8dPg550iy3SeyBgU4fYPVM8R5ME5rcXV7AQ==";
+          };
+          programs.ssh.extraConfig = ''
+            Host git.ybmn.no
+              Port 2222
+          '';
+
           # Workers and checks (cargo, go test -race on all cores) yield to the desktop
           # under load; hard cap keeps 8 of 24 threads free even when the desktop is idle.
           systemd.slices.hub.sliceConfig = {
@@ -411,7 +353,10 @@
                 "+${mkPreStart [ state ]}"
                 "${gitLink}"
               ];
-              LoadCredential = credential;
+              LoadCredential = [
+                credential
+                "git-ssh-key:${gitSshKey}"
+              ];
               ExecStart = builtins.concatStringsSep " " (
                 [ "${hubdPkg}/bin/hubd" ]
                 ++ args
@@ -420,6 +365,8 @@
                   "-hide /mnt/bigboi:dev,Games,Godot,SteamLibrary,Programming"
                   # The setup chat reads the dirs beside the state dir (read only).
                   "-setup-root beside-state"
+                  # Fetch and push key; hosts come from programs.ssh below.
+                  "-git-ssh-key %d/git-ssh-key"
                   # No -wrap flag: hubd always wraps sessions in bwrap and refuses to start without it.
                 ]
               );
@@ -451,9 +398,9 @@
                 ++ plainRepos
               );
               # Defence in depth: invisible even if a bind or ACL is ever too wide.
-              # Both tokens, in both units: sessions run as hubd and must not read
-              # either. PID 1 reads them for LoadCredential outside this view.
-              InaccessiblePaths = [ "-${runnerToken}" "-${rootToken}" ] ++ map (p: "-${userHome}/${p}") [
+              # Both tokens and the ssh key, in both units: sessions run as hubd and
+              # must not read them. PID 1 reads them for LoadCredential outside this view.
+              InaccessiblePaths = [ "-${runnerToken}" "-${rootToken}" "-${gitSshKey}" ] ++ map (p: "-${userHome}/${p}") [
                 ".config/hub"
                 ".ssh"
                 ".gnupg"
@@ -585,9 +532,10 @@
               "-projects ${cfg.projectsFile}"
               "-kanidm https://auth.ybmn.no"
               "-token-file %d/runner-token"
-              # What the root may ask of this machine. git, hooks and
-              # env-command stay local only.
-              "-allow-remote checks,env-deps,sync,chat,commitmsg,clone"
+              # What the root may ask of this machine. git (merge) and push
+              # are on for auto merge / auto push; hooks and env-command stay
+              # off, so the root cannot run commands here.
+              "-allow-remote checks,env-deps,sync,chat,commitmsg,clone,git,push"
             ];
           };
           };
