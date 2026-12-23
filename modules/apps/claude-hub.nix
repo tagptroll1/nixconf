@@ -36,11 +36,14 @@
 # The local state dir is created once by hand (the units fix its ACL, not create it):
 #   sudo install -d -m 0750 -o hubd -g hubshare /mnt/bigboi/dev/hub-state-local
 #
-# Merging a root task: the runner accepts git and push (-allow-remote; hooks and
-# env-command stay off), so auto merge, auto push and merge clicks in the root UI
-# work. Whoever controls the root can merge into and push these repos. Also from
-# the hub.local UI (switch to root), or
+# Merging a root task: the runner accepts git and push (-allow-remote; hooks stays
+# off), so auto merge, auto push and merge clicks in the root UI work. Whoever
+# controls the root can merge into and push these repos. Also from the hub.local
+# UI (switch to root), or
 #   hub --hub root task git FULL-ID merge PROJECT
+# env-command is on too, so command requests can be approved in the root UI (also
+# from the phone). Cost: whoever controls the root can run any command in a task's
+# sandbox here, with network.
 #
 # Restart test after a switch:
 #   systemctl status hubd hubd-runner
@@ -542,9 +545,11 @@
               "-kanidm https://auth.ybmn.no"
               "-token-file %d/runner-token"
               # What the root may ask of this machine. git (merge) and push
-              # are on for auto merge / auto push; hooks and env-command stay
-              # off, so the root cannot run commands here.
-              "-allow-remote checks,env-deps,sync,chat,commitmsg,clone,git,push"
+              # are on for auto merge / auto push. env-command is on so the
+              # user can approve command requests in the root UI; the cost:
+              # whoever controls the root can run any command in a task's
+              # sandbox here, with network. hooks stays off.
+              "-allow-remote checks,env-deps,env-command,sync,chat,commitmsg,clone,git,push"
             ];
           };
           };
