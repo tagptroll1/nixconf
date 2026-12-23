@@ -4,20 +4,42 @@
 # `git+file` sees only committed or staged files: commit hub changes, then
 # `nix flake update hub` here, or this keeps building the old revision.
 #
-# This machine is a runner (`hubd runner`) of the root hub at hub.ybmn.no: the
-# root keeps the tasks and the UI, agents and their worktrees stay here. The unit
-# only connects out; 127.0.0.1:8393 serves its own sessions.
+# Hybrid setup, two independent system units (same user, slice and isolation,
+# no Requires/BindsTo: the local hub works with the root down):
+#   hubd         local standalone hub, http://hub.local (loopback :8390, LAN
+#                read-only :8391, :80 redirects in hosts/tagp/configuration.nix).
+#                State /mnt/bigboi/dev/hub-state-local. Proxies the root as hub
+#                "root" (-remote-*): UI switcher, `hub --hub root ...`.
+#   hubd-runner  runner `desktop` of the root hub.ybmn.no (`hubd runner`): the
+#                root keeps its tasks, agents and worktrees stay here, state
+#                /mnt/bigboi/dev/hub-state (must not move: root tasks in flight).
+#                Only connects out; 127.0.0.1:8393 serves its own sessions.
 #
 # System scope: hubd runs as its own system user `hubd` so agents it spawns
 # only reach what is granted below, not tagp's secrets. The `hub` CLI and
-# hubctl stay in tagp's home and talk to the root with tagp's personal access
-# token (~/.config/hub/token, created in the root UI). git and hooks stay local
-# (-allow-remote): merge a task here with
-#   HUB_ADDR=127.0.0.1:8393 HUB_TOKEN_FILE= hub task git FULL-ID merge PROJECT
+# hubctl stay in tagp's home and talk to the local hubd; `hub --hub root ...`
+# or HUB_HUB=root goes through its proxy. A user-set HUB_ADDR/HUB_TOKEN_FILE
+# still reaches the root directly (token from the root UI, ~/.config/hub/token).
 #
-# The runner's Kanidm API token is /var/lib/hubd/runner-token (owner hubd,
-# 0600). systemd hands it to the daemon as a credential and hides the file from
-# the unit: sessions run as hubd too and could otherwise read it.
+# Tokens (owner hubd, 0600; systemd hands each to ONE unit as a credential and
+# hides both files from both units: sessions run as hubd and could read them):
+#   root-token    (hubd)        root UI -> Settings -> access tokens -> new token
+#                               `desktop-local-hub`, then
+#     sudo install -m 0600 -o hubd -g hubd /dev/stdin /var/lib/hubd/root-token
+#   runner-token  (hubd-runner) the runner's Kanidm API token
+#     (same install command, path /var/lib/hubd/runner-token)
+# The local state dir is created once by hand (the units fix its ACL, not create it):
+#   sudo install -d -m 0750 -o hubd -g hubshare /mnt/bigboi/dev/hub-state-local
+#
+# Merging a root task: git and hooks stay local (-allow-remote), the local hubd
+# routes them to the local runner. Use the hub.local UI (switch to root), or
+#   hub --hub root task git FULL-ID merge PROJECT
+#
+# Restart test after a switch:
+#   systemctl status hubd hubd-runner
+#   hub remotes          # root listed and reachable
+#   hub --hub root status
+#   (and http://hub.local in the browser)
 #
 # Projects are this machine's projects.json: edit it by hand, `hub project add`
 # only reaches the root's own registry.
@@ -71,18 +93,16 @@
         # hubd + hubctl + the `hub` command. The package wraps hubd's runtime
         # PATH (bwrap, git, tmux, nix, go, claude), so the unit sets none.
         hubPkg = inputs.hub.packages.${pkgs.stdenv.hostPlatform.system}.default;
-        # tagp's `hub` (terminal session, `.mcp.json`) talks to the root. A wrapper,
-        # so it needs no new login; set either variable to override, empty
-        # HUB_TOKEN_FILE = send no token (the runner's loopback).
+        # tagp's `hub` (terminal session, `.mcp.json`) talks to the local hubd
+        # (127.0.0.1:8390, hub's own default) and reaches the root with
+        # `--hub root` / HUB_HUB=root. A wrapper only for HUB_DIR; a user-set
+        # HUB_ADDR / HUB_TOKEN_FILE still wins (direct root access).
         hubCli = pkgs.symlinkJoin {
-          name = "hub-cli-root";
+          name = "hub-cli";
           paths = [ hubPkg ];
           nativeBuildInputs = [ pkgs.makeWrapper ];
           postBuild = ''
-            wrapProgram $out/bin/hub \
-              --set-default HUB_ADDR ${rootUrl} \
-              --set-default HUB_DIR /mnt/bigboi/dev/home \
-              --run 'export HUB_TOKEN_FILE="''${HUB_TOKEN_FILE-$HOME/.config/hub/token}"'
+            wrapProgram $out/bin/hub --set-default HUB_DIR /mnt/bigboi/dev/home
           '';
         };
         # Worker / reviewer / commit-msg sessions all run at medium effort.
@@ -101,10 +121,18 @@
             pkgs.nodejs
           ];
         };
+        # Runner state (worktrees of root tasks in flight: must not move) and the
+        # local hub's own state.
         stateDir = "/mnt/bigboi/dev/hub-state";
+        localStateDir = "/mnt/bigboi/dev/hub-state-local";
+        stateDirs = [
+          stateDir
+          localStateDir
+        ];
         stateHome = "/var/lib/hubd";
         rootUrl = "https://hub.ybmn.no";
         runnerToken = "${stateHome}/runner-token";
+        rootToken = "${stateHome}/root-token";
         q = lib.escapeShellArg;
 
         underHome = p: lib.hasPrefix "${userHome}/" p;
@@ -121,37 +149,38 @@
           pkgs.util-linux
         ];
 
-        # Shared by the boot oneshot and (state part) the hubd start.
-        waitState = ''
+        # Shared by the boot oneshot and the unit starts, per state dir.
+        waitState = dir: ''
           # /mnt/bigboi is a nofail disk and hubd never creates a missing state
           # dir: wait here, fail after so Restart=on-failure retries.
           for _ in $(seq 60); do
-            [ -d ${q stateDir} ] && break
+            [ -d ${q dir} ] && break
             sleep 1
           done
-          if [ ! -d ${q stateDir} ]; then
-            echo "hubd: ${stateDir} missing (data disk not mounted?)" >&2
+          if [ ! -d ${q dir} ]; then
+            echo "hubd: ${dir} missing (data disk not mounted? new state dir not created?)" >&2
             exit 1
           fi
         '';
 
         # Top dir only: the tree under it can be huge, existing data gets the
         # one-time recursive command from the migration notes.
-        fixState = ''
+        fixState = dir: ''
           # Disk root is 0700 tagp: traverse only so the state dir resolves.
           setfacl -m u:hubd:--x /mnt/bigboi
-          chown hubd:hubshare ${q stateDir}
-          chmod 2775 ${q stateDir}
-          setfacl -m u:hubd:rwx,u:tagp:rwx,g:hubshare:rwx,m::rwx,d:u:hubd:rwx,d:u:tagp:rwx,d:g:hubshare:rwx,d:m::rwx ${q stateDir}
+          chown hubd:hubshare ${q dir}
+          chmod 2775 ${q dir}
+          setfacl -m u:hubd:rwx,u:tagp:rwx,g:hubshare:rwx,m::rwx,d:u:hubd:rwx,d:u:tagp:rwx,d:g:hubshare:rwx,d:m::rwx ${q dir}
         '';
 
         # Root pre-start: runs outside the sandbox and before the unit's mount
         # namespace is built, so the data disk is mounted when it is set up.
-        preStart = pkgs.writeShellScript "hubd-pre-start" ''
-          export PATH=${tools}
-          ${waitState}
-          ${fixState}
-        '';
+        mkPreStart =
+          dirs:
+          pkgs.writeShellScript "hubd-pre-start" ''
+            export PATH=${tools}
+            ${lib.concatMapStrings (d: waitState d + fixState d) dirs}
+          '';
 
         # Runs as hubd, not root: hubd owns these dirs and could swap them for
         # symlinks, which a root step would follow. Relinked on every start so a
@@ -185,7 +214,12 @@
             echo "hubd-acl: ${stateDir} missing (data disk not mounted?), nothing more to do" >&2
             exit 0
           fi
-          ${fixState}
+          # The local dir is created by hand once: absent is not a failure here.
+          ${lib.concatMapStrings (d: ''
+            if [ -d ${q d} ]; then
+              ${fixState d}
+            fi
+          '') stateDirs}
           for repo in ${lib.concatMapStringsSep " " q cfg.repos}; do
             if [ ! -d "$repo/.git" ]; then
               echo "hubd-acl: skip $repo (no .git)"
@@ -308,7 +342,7 @@
         };
 
         config = {
-          # `hub` CLI + hubctl for tagp, against the root.
+          # `hub` CLI + hubctl for tagp, against the local hubd.
           home-manager.users.${user}.home.packages = [ hubCli ];
 
           users.users.hubd = {
@@ -337,17 +371,6 @@
 
           environment.systemPackages = [ checkIsolation ];
 
-          systemd.services.hubd-acl = {
-            description = "ACLs for hubd on registered repos and the state dir";
-            wantedBy = [ "multi-user.target" ];
-            after = [ "local-fs.target" ];
-            serviceConfig = {
-              Type = "oneshot";
-              RemainAfterExit = true;
-              ExecStart = aclScript;
-            };
-          };
-
           # Workers and checks (cargo, go test -race on all cores) yield to the desktop
           # under load; hard cap keeps 8 of 24 threads free even when the desktop is idle.
           systemd.slices.hub.sliceConfig = {
@@ -356,8 +379,12 @@
             CPUQuota = "1600%";
           };
 
-          systemd.services.hubd = {
-            description = "Claude Hub runner for ${rootUrl}";
+          # Same user, slice, grants and isolation for both units; they differ in
+          # state dir, credential and flags.
+          systemd.services =
+          let
+          mkUnit = { description, state, credential, args }: {
+            inherit description;
             wantedBy = [ "multi-user.target" ];
             after = [
               "local-fs.target"
@@ -381,27 +408,21 @@
               StateDirectoryMode = "0750";
               # "+" = root, outside the sandbox (state dir ownership, ACL).
               ExecStartPre = [
-                "+${preStart}"
+                "+${mkPreStart [ state ]}"
                 "${gitLink}"
               ];
-              LoadCredential = "runner-token:${runnerToken}";
-              ExecStart = builtins.concatStringsSep " " [
-                "${hubdPkg}/bin/hubd runner"
-                "-server ${rootUrl}"
-                "-name desktop"
-                "-state ${stateDir}"
-                "-projects ${cfg.projectsFile}"
-                "-kanidm https://auth.ybmn.no"
-                "-token-file %d/runner-token"
-                # What the root may ask of this machine. git, hooks and
-                # env-command stay local only.
-                "-allow-remote checks,env-deps,sync,chat,commitmsg,clone"
-                # Sessions must not see the data disk outside these dirs.
-                "-hide /mnt/bigboi:dev,Games,Godot,SteamLibrary,Programming"
-                # The setup chat reads the dirs beside the state dir (read only).
-                "-setup-root beside-state"
-                # No -wrap flag: hubd always wraps sessions in bwrap and refuses to start without it.
-              ];
+              LoadCredential = credential;
+              ExecStart = builtins.concatStringsSep " " (
+                [ "${hubdPkg}/bin/hubd" ]
+                ++ args
+                ++ [
+                  # Sessions must not see the data disk outside these dirs.
+                  "-hide /mnt/bigboi:dev,Games,Godot,SteamLibrary,Programming"
+                  # The setup chat reads the dirs beside the state dir (read only).
+                  "-setup-root beside-state"
+                  # No -wrap flag: hubd always wraps sessions in bwrap and refuses to start without it.
+                ]
+              );
               Restart = "on-failure";
               RestartSec = 5;
 
@@ -424,14 +445,15 @@
               # More specific RW paths are applied over the RO parents above.
               ReadWritePaths = map (p: "-${p}") (
                 [
-                  stateDir
+                  state
                   (builtins.dirOf cfg.projectsFile)
                 ]
                 ++ plainRepos
               );
               # Defence in depth: invisible even if a bind or ACL is ever too wide.
-              # The token: PID 1 reads it for LoadCredential outside this view.
-              InaccessiblePaths = [ "-${runnerToken}" ] ++ map (p: "-${userHome}/${p}") [
+              # Both tokens, in both units: sessions run as hubd and must not read
+              # either. PID 1 reads them for LoadCredential outside this view.
+              InaccessiblePaths = [ "-${runnerToken}" "-${rootToken}" ] ++ map (p: "-${userHome}/${p}") [
                 ".config/hub"
                 ".ssh"
                 ".gnupg"
@@ -511,6 +533,63 @@
               #   ProcSubset=pid         break descendants() and nested /proc mounts.
               # SystemCallFilter ~@privileged  capset/setns live there; bwrap needs them.
             };
+          };
+        in
+        {
+          hubd-acl = {
+            description = "ACLs for hubd on registered repos and the state dirs";
+            wantedBy = [ "multi-user.target" ];
+            after = [ "local-fs.target" ];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              ExecStart = aclScript;
+            };
+          };
+
+          # Local standalone hub: its own store, the root only through the proxy.
+          # No dependency on hubd-runner: it must work with the root unreachable.
+          hubd = mkUnit {
+            description = "Claude Hub (local, hub.local)";
+            state = localStateDir;
+            credential = "root-token:${rootToken}";
+            args = [
+              "-addr 127.0.0.1:8390"
+              "-state ${localStateDir}"
+              "-projects ${cfg.projectsFile}"
+              "-host hub.local"
+              # LAN: read-only listener (see configuration.nix for the :80 redirect).
+              "-lan-addr 0.0.0.0:8391"
+              "-lan-host 192.168.0.179:8391"
+              "-lan-host 192.168.0.179"
+              "-remote-name root"
+              "-remote-url ${rootUrl}"
+              "-remote-token-file %d/root-token"
+              # Root tasks for this machine's projects go to the runner below.
+              "-remote-runner-name desktop"
+              "-remote-runner-addr 127.0.0.1:8393"
+            ];
+          };
+
+          # Runner of the root hub: holds the worktrees of root tasks, so its
+          # state dir stays where it is.
+          hubd-runner = mkUnit {
+            description = "Claude Hub runner for ${rootUrl}";
+            state = stateDir;
+            credential = "runner-token:${runnerToken}";
+            args = [
+              "runner"
+              "-server ${rootUrl}"
+              "-name desktop"
+              "-state ${stateDir}"
+              "-projects ${cfg.projectsFile}"
+              "-kanidm https://auth.ybmn.no"
+              "-token-file %d/runner-token"
+              # What the root may ask of this machine. git, hooks and
+              # env-command stay local only.
+              "-allow-remote checks,env-deps,sync,chat,commitmsg,clone"
+            ];
+          };
           };
         };
       };
