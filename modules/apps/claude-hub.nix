@@ -28,8 +28,7 @@
 #     sudo install -m 0600 -o hubd -g hubd /dev/stdin /var/lib/hubd/root-token
 #   runner-token  (hubd-runner) the runner's Kanidm API token
 #     (same install command, path /var/lib/hubd/runner-token)
-# The local state dir is created once by hand (the units fix its ACL, not create it):
-#   sudo install -d -m 0750 -o hubd -g hubshare /mnt/bigboi/dev/hub-state-local
+# State dirs are created by the units' root pre-start once the data disk is mounted.
 #
 # Merging a root task: git and hooks stay local (-allow-remote), the local hubd
 # routes them to the local runner. Use the hub.local UI (switch to root), or
@@ -149,23 +148,20 @@
           pkgs.util-linux
         ];
 
-        # Shared by the boot oneshot and the unit starts, per state dir.
-        waitState = dir: ''
-          # /mnt/bigboi is a nofail disk and hubd never creates a missing state
-          # dir: wait here, fail after so Restart=on-failure retries.
+        # Shared by the boot oneshot and the unit starts. /mnt/bigboi is a nofail
+        # disk: creating state dirs before it is mounted would put them on the
+        # root fs, hidden once the mount lands (also why this is not tmpfiles).
+        waitDisk = ''
           for _ in $(seq 60); do
-            [ -d ${q dir} ] && break
+            mountpoint -q /mnt/bigboi && break
             sleep 1
           done
-          if [ ! -d ${q dir} ]; then
-            echo "hubd: ${dir} missing (data disk not mounted? new state dir not created?)" >&2
-            exit 1
-          fi
         '';
 
         # Top dir only: the tree under it can be huge, existing data gets the
         # one-time recursive command from the migration notes.
-        fixState = dir: ''
+        prepState = dir: ''
+          mkdir -p ${q dir}
           # Disk root is 0700 tagp: traverse only so the state dir resolves.
           setfacl -m u:hubd:--x /mnt/bigboi
           chown hubd:hubshare ${q dir}
@@ -179,7 +175,13 @@
           dirs:
           pkgs.writeShellScript "hubd-pre-start" ''
             export PATH=${tools}
-            ${lib.concatMapStrings (d: waitState d + fixState d) dirs}
+            ${waitDisk}
+            # Fail so Restart=on-failure retries.
+            if ! mountpoint -q /mnt/bigboi; then
+              echo "hubd: /mnt/bigboi not mounted" >&2
+              exit 1
+            fi
+            ${lib.concatMapStrings prepState dirs}
           '';
 
         # Runs as hubd, not root: hubd owns these dirs and could swap them for
@@ -206,20 +208,12 @@
             setfacl -m u:hubd:--x ${q userHome}
           ''}
           # Missing data disk (nofail) is not a failure of this oneshot.
-          for _ in $(seq 60); do
-            [ -d ${q stateDir} ] && break
-            sleep 1
-          done
-          if [ ! -d ${q stateDir} ]; then
-            echo "hubd-acl: ${stateDir} missing (data disk not mounted?), nothing more to do" >&2
+          ${waitDisk}
+          if ! mountpoint -q /mnt/bigboi; then
+            echo "hubd-acl: /mnt/bigboi not mounted, nothing more to do" >&2
             exit 0
           fi
-          # The local dir is created by hand once: absent is not a failure here.
-          ${lib.concatMapStrings (d: ''
-            if [ -d ${q d} ]; then
-              ${fixState d}
-            fi
-          '') stateDirs}
+          ${lib.concatMapStrings prepState stateDirs}
           for repo in ${lib.concatMapStringsSep " " q cfg.repos}; do
             if [ ! -d "$repo/.git" ]; then
               echo "hubd-acl: skip $repo (no .git)"
