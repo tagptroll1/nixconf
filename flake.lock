@@ -110,11 +110,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797920665,
-        "narHash": "sha256-yZuW6rHmTeupJsav/wrLQDd98EelpRHY67BN71h4G/A=",
+        "lastModified": 1797947730,
+        "narHash": "sha256-k43TF/UcOVGea9bDjoanhevvhwjc2xe+JACCdN8cMys=",
         "owner": "nix-community",
         "repo": "home-manager",
-        "rev": "69436795f4d77a0db0af50be012a19f746a44517",
+        "rev": "2bceff1495c3d01fd16f646361c7916b4c1a577c",
         "type": "github"
       },
       "original": {
@@ -130,11 +130,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798019056,
-        "narHash": "sha256-Qgm6TFoy2Wgxt9Dkk3wiQIVzrKWGNU056yzJrzD16N0=",
+        "lastModified": 1798022341,
+        "narHash": "sha256-LHunHe0oGFT0RjJjdqlNm5Lzf3MAO0hnBJvYTEGNFCY=",
         "ref": "refs/heads/main",
-        "rev": "e18cbb225b591b0e39dad0b2a91a558a2ee82ba5",
-        "revCount": 314,
+        "rev": "0defa9c1c55ccb578fe3ba10656dabdbf15fb587",
+        "revCount": 319,
         "type": "git",
         "url": "file:///mnt/bigboi/dev/home"
       },
@@ -234,6 +234,22 @@
         "type": "indirect"
       }
     },
+    "nixpkgs-claude": {
+      "locked": {
+        "lastModified": 1798021567,
+        "narHash": "sha256-iZ6aXQs+sdp3eMJP6kvnlOxrIugYsacPnqJSqLb5LMw=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0d2a42e2a7845b7e281bdd41e8db2cc5bf652d75",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "master",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
     "nixpkgs-craft": {
       "locked": {
         "lastModified": 1795911899,
@@ -282,11 +298,11 @@
     },
     "nixpkgs-proton": {
       "locked": {
-        "lastModified": 1797940593,
-        "narHash": "sha256-abewC7jh+AqCYJA6A2iQ8coJZdZ6Y85NMZROO4g4WM0=",
+        "lastModified": 1798021567,
+        "narHash": "sha256-iZ6aXQs+sdp3eMJP6kvnlOxrIugYsacPnqJSqLb5LMw=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "193eed81177c63025090127637bd64c1726c0194",
+        "rev": "0d2a42e2a7845b7e281bdd41e8db2cc5bf652d75",
         "type": "github"
       },
       "original": {
@@ -298,11 +314,11 @@
     },
     "nixpkgs-vencord": {
       "locked": {
-        "lastModified": 1797940593,
-        "narHash": "sha256-abewC7jh+AqCYJA6A2iQ8coJZdZ6Y85NMZROO4g4WM0=",
+        "lastModified": 1798021567,
+        "narHash": "sha256-iZ6aXQs+sdp3eMJP6kvnlOxrIugYsacPnqJSqLb5LMw=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "193eed81177c63025090127637bd64c1726c0194",
+        "rev": "0d2a42e2a7845b7e281bdd41e8db2cc5bf652d75",
         "type": "github"
       },
       "original": {
@@ -359,6 +375,7 @@
         "networker": "networker",
         "nixpak": "nixpak",
         "nixpkgs": "nixpkgs",
+        "nixpkgs-claude": "nixpkgs-claude",
         "nixpkgs-craft": "nixpkgs-craft",
         "nixpkgs-proton": "nixpkgs-proton",
         "nixpkgs-vencord": "nixpkgs-vencord",

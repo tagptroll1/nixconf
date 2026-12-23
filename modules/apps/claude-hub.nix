@@ -118,7 +118,13 @@
           name = "claude-code-hub";
           paths = [ pkgs.claude-code ];
           nativeBuildInputs = [ pkgs.makeWrapper ];
-          postBuild = "wrapProgram $out/bin/claude --add-flags '--effort medium'";
+          # The sonnet/opus aliases still resolve to 5.5 in 2.1.355: point them at 5.6.
+          postBuild = ''
+            wrapProgram $out/bin/claude \
+              --add-flags '--effort medium' \
+              --set-default ANTHROPIC_DEFAULT_SONNET_MODEL claude-sonnet-5-6 \
+              --set-default ANTHROPIC_DEFAULT_OPUS_MODEL claude-opus-5-6
+          '';
         };
         # Service hubd: pnpm + node for the env prepare step (pnpm install --offline).
         hubdPkg = inputs.hub.lib.mkHubd {

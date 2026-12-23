@@ -214,6 +214,15 @@ in
           proton-ge-bin =
             inputs.nixpkgs-proton.legacyPackages.${prev.stdenv.hostPlatform.system}.proton-ge-bin;
         })
+        # claude-code for modules/apps/claude-code.nix and claude-hub.nix (hubd, runner).
+        # Own import: legacyPackages ignores allowUnfree. Drop with the nixpkgs-claude input.
+        (final: prev: {
+          claude-code =
+            (import inputs.nixpkgs-claude {
+              inherit (prev.stdenv.hostPlatform) system;
+              config.allowUnfreePredicate = pkg: prev.lib.getName pkg == "claude-code";
+            }).claude-code;
+        })
         # Build plumbing for the nixpkgs *craft apps (modules/apps/*craft.nix).
         (
           final: prev:

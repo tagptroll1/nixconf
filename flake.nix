@@ -11,6 +11,9 @@
     # only for vencord: Discord's rspack bundle crashes vencord < 1.15.16 (black vesktop);
     # drop when nixos-unstable catches up
     nixpkgs-vencord.url = "github:NixOS/nixpkgs/master";
+    # only for claude-code: Opus/Sonnet 5.6 need >= 2.1.354. Bump it alone with
+    # `nix flake update nixpkgs-claude`; drop when nixos-unstable catches up
+    nixpkgs-claude.url = "github:NixOS/nixpkgs/master";
     # only for the nixpkgs *craft apps: held at their versions while nixpkgs moves on
     # (vectorcraft 0.25.1 in later nixpkgs fails its patchPhase); bump by editing the rev
     nixpkgs-craft.url = "github:NixOS/nixpkgs/e713fda5ec9fad59317d86214b1ee646a11896ea";
