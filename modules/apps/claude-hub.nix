@@ -22,17 +22,22 @@
 # still reaches the root directly (token from the root UI, ~/.config/hub/token).
 #
 # Tokens and ssh key (owner hubd, 0600; systemd hands each token to ONE unit and
-# the key to both as credentials, and hides all files from both units: sessions
+# the ssh key to both as credentials, and hides all files from both units: sessions
 # run as hubd and could read them):
 #   root-token    (hubd)        root UI -> Settings -> access tokens -> new token
 #                               `desktop-local-hub`, then
 #     sudo install -m 0600 -o hubd -g hubd /dev/stdin /var/lib/hubd/root-token
 #   runner-token  (hubd-runner) the runner's Kanidm API token
 #     (same install command, path /var/lib/hubd/runner-token)
+#   mealie-token  (hubd-runner) API token created in Mealie (recipe.ybmn.no),
+#                               shared by all chat users: they read and write
+#                               recipes with it
+#     sudo install -m 0600 -o hubd -g hubd /dev/stdin /var/lib/hubd/mealie-token
 #   git-ssh-key   (both)        passphrase-less key, public half added with write
 #                               access on GitHub and git.ybmn.no (one key, both hosts):
 #     sudo install -m 0600 -o hubd -g hubd /dev/stdin /var/lib/hubd/git-ssh-key
-#   Without these files both units fail to start.
+#   A unit does not start without the files it is handed: without mealie-token
+#   only hubd-runner fails.
 # The local state dir is created once by hand (the units fix its ACL, not create it):
 #   sudo install -d -m 0750 -o hubd -g hubshare /mnt/bigboi/dev/hub-state-local
 #
@@ -149,6 +154,7 @@
         rootUrl = "https://hub.ybmn.no";
         runnerToken = "${stateHome}/runner-token";
         rootToken = "${stateHome}/root-token";
+        mealieToken = "${stateHome}/mealie-token";
         gitSshKey = "${stateHome}/git-ssh-key";
         q = lib.escapeShellArg;
 
@@ -334,10 +340,10 @@
           };
 
           # Same user, slice, grants and isolation for both units; they differ in
-          # state dir, credential and flags.
+          # state dir, credentials and flags.
           systemd.services =
           let
-          mkUnit = { description, state, credential, args }: {
+          mkUnit = { description, state, credentials, args }: {
             inherit description;
             wantedBy = [ "multi-user.target" ];
             after = [
@@ -365,10 +371,7 @@
                 "+${mkPreStart [ state ]}"
                 "${gitLink}"
               ];
-              LoadCredential = [
-                credential
-                "git-ssh-key:${gitSshKey}"
-              ];
+              LoadCredential = credentials ++ [ "git-ssh-key:${gitSshKey}" ];
               ExecStart = builtins.concatStringsSep " " (
                 [ "${hubdPkg}/bin/hubd" ]
                 ++ args
@@ -410,9 +413,9 @@
                 ++ plainRepos
               );
               # Defence in depth: invisible even if a bind or ACL is ever too wide.
-              # Both tokens and the ssh key, in both units: sessions run as hubd and
+              # All tokens and the ssh key, in both units: sessions run as hubd and
               # must not read them. PID 1 reads them for LoadCredential outside this view.
-              InaccessiblePaths = [ "-${runnerToken}" "-${rootToken}" "-${gitSshKey}" ] ++ map (p: "-${userHome}/${p}") [
+              InaccessiblePaths = [ "-${runnerToken}" "-${rootToken}" "-${mealieToken}" "-${gitSshKey}" ] ++ map (p: "-${userHome}/${p}") [
                 ".config/hub"
                 ".ssh"
                 ".gnupg"
@@ -511,7 +514,7 @@
           hubd = mkUnit {
             description = "Claude Hub (local, hub.local)";
             state = localStateDir;
-            credential = "root-token:${rootToken}";
+            credentials = [ "root-token:${rootToken}" ];
             args = [
               "-addr 127.0.0.1:8390"
               "-state ${localStateDir}"
@@ -535,7 +538,10 @@
           hubd-runner = mkUnit {
             description = "Claude Hub runner for ${rootUrl}";
             state = stateDir;
-            credential = "runner-token:${runnerToken}";
+            credentials = [
+              "runner-token:${runnerToken}"
+              "mealie-token:${mealieToken}"
+            ];
             args = [
               "runner"
               "-server ${rootUrl}"
@@ -550,6 +556,10 @@
               # whoever controls the root can run any command in a task's
               # sandbox here, with network. hooks stays off.
               "-allow-remote checks,env-deps,env-command,sync,chat,commitmsg,clone,git,push"
+              # Mealie tools for the chats above: reads and writes, unconfirmed.
+              "-mealie-url https://recipe.ybmn.no"
+              "-mealie-key-file %d/mealie-token"
+              "-mealie-mcp ${inputs.hub.packages.${pkgs.stdenv.hostPlatform.system}.mealie-mcp-server}/bin/mealie-mcp-server"
             ];
           };
           };
